@@ -1,16 +1,18 @@
 /**
- * Speech synthesis & Web Audio feedback helper for AuraVoice renderer.
+ * Expressive Speech Synthesis (F4) & Web Audio Feedback Helper.
  *
- * Calibrated from Phase 0 Test B on Windows:
- *   - Prioritizes Microsoft Zira (clear English voice), allowing David / Mark override.
- *   - Widens pitch & rate separation across expressive tone presets (used in Phase 2).
+ * Calibrated from Phase 0 Test B on Windows (Microsoft Zira):
+ *   - Widens pitch & rate separation across the 3 expressive tones so listeners
+ *     hear a clear emotional contrast:
+ *       Calm    😐 : rate 0.80, pitch 0.78  (slow, grounded)
+ *       Warm    😊 : rate 1.02, pitch 1.18  (friendly, natural)
+ *       Curious ❓ : rate 1.26, pitch 1.55  (lively, upward question inflection)
  */
 
 export const TONE_PROFILES = Object.freeze({
-  neutral: { label: 'Clear', emoji: '🔊', pitch: 1.0, rate: 1.0 },
-  warm:    { label: 'Warm', emoji: '😊', pitch: 1.18, rate: 1.02 },
-  curious: { label: 'Curious', emoji: '❓', pitch: 1.65, rate: 1.24 },
-  calm:    { label: 'Calm', emoji: '😐', pitch: 0.72, rate: 0.78 },
+  calm:    { id: 'calm',    label: 'Calm',    emoji: '😐', pitch: 0.78, rate: 0.80 },
+  warm:    { id: 'warm',    label: 'Warm',    emoji: '😊', pitch: 1.18, rate: 1.02 },
+  curious: { id: 'curious', label: 'Curious', emoji: '❓', pitch: 1.55, rate: 1.26 },
 });
 
 let audioCtx = null;
@@ -69,6 +71,19 @@ export function playHelpBell() {
   playBeep(1174, 0.28, 0.24, 'triangle', 0.56);
 }
 
+/**
+ * Shape utterance punctuation for Curious tone so Windows SAPI voices
+ * naturally apply a rising question cadence at the end of the sentence.
+ */
+export function formatTextForTone(text, tone) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return '';
+  if (tone === 'curious' && !trimmed.endsWith('?')) {
+    return `${trimmed.replace(/[.!]+$/, '')}?`;
+  }
+  return trimmed;
+}
+
 export class SpeechController {
   constructor() {
     this.voices = [];
@@ -84,7 +99,6 @@ export class SpeechController {
   refreshVoices() {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
     const list = window.speechSynthesis.getVoices() || [];
-    // Sort English voices first, with Microsoft Zira at the top.
     this.voices = [...list].sort((a, b) => {
       const aZira = a.name.toLowerCase().includes('zira') ? 0 : 1;
       const bZira = b.name.toLowerCase().includes('zira') ? 0 : 1;
@@ -121,12 +135,13 @@ export class SpeechController {
     );
   }
 
-  speak(text, { voiceName = null, tone = 'neutral' } = {}) {
+  speak(text, { voiceName = null, tone = 'calm' } = {}) {
     if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const profile = TONE_PROFILES[tone] || TONE_PROFILES.neutral;
+    const profile = TONE_PROFILES[tone] || TONE_PROFILES.calm;
+    const spokenText = formatTextForTone(text, profile.id);
     window.speechSynthesis.cancel();
 
-    const utter = new SpeechSynthesisUtterance(text);
+    const utter = new SpeechSynthesisUtterance(spokenText);
     const voice = this.resolveVoice(voiceName);
     if (voice) {
       utter.voice = voice;

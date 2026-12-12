@@ -4,6 +4,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { LongBlinkDetector } from '../detectors/longBlink.js';
+import { ReadinessTracker } from '../detectors/readinessTracker.js';
+import { BlinkStatsTracker } from '../detectors/blinkStats.js';
+import { BreathingIrregularityDetector } from '../detectors/breathingIrregularity.js';
+import { ExpressionToneDetector } from '../detectors/expressionTone.js';
+import { ComfortPaceEngine } from '../pace/comfortPace.js';
+import { CalibrationSession } from '../pace/calibration.js';
 import { SmartSpectraAdapter } from '../signals/sdkAdapter.js';
 import { MockSignalSource } from '../signals/mockSource.js';
 import { SignalRecorder } from '../signals/recorder.js';
@@ -28,11 +34,46 @@ const boardsData = JSON.parse(
 let mainWindow = null;
 let activeSource = null;
 let activeMode = 'off'; // 'off' | 'live' | 'mock' | 'replay'
+let activeMetricsMode = 'face';
 let isPaused = false;
 let lastFramePushMs = 0;
+let lastPaceEvalMs = 0;
+let lastCalibrationPushMs = 0;
+let prevEyeClosed = false;
 
 let currentSettings = store.loadSettings();
 const detector = new LongBlinkDetector(currentSettings.detector);
+const readinessTracker = new ReadinessTracker({ metricsMode: currentSettings.metricsMode });
+const blinkStats = new BlinkStatsTracker({ baseline: currentSettings.baseline || undefined });
+const breathingDetector = new BreathingIrregularityDetector({
+  baselineAmplitude: currentSettings.baseline?.baselineBreathingAmplitude || null,
+});
+const expressionTone = new ExpressionToneDetector();
+expressionTone.setManualOverride(currentSettings.toneOverride || 'auto');
+
+const comfortPace = new ComfortPaceEngine({
+  mode: currentSettings.paceMode || 'comfort',
+  baseScanIntervalMs: currentSettings.scanIntervalMs || 1600,
+  baseMinSelectMs: currentSettings.detector?.minSelectMs || 600,
+});
+const calibration = new CalibrationSession();
+
+let latestComfortOutput = comfortPace.evaluate();
+
+function applyBaselineToModules(baseline) {
+  if (!baseline) return;
+  blinkStats.setBaseline(baseline);
+  breathingDetector.setBaselineAmplitude(baseline.baselineBreathingAmplitude);
+  if (baseline.sessionVitalsAnchor) {
+    comfortPace.setSessionStartVitals(baseline.sessionVitalsAnchor);
+  }
+  detector.updateConfig({
+    closeThreshold: baseline.closeThreshold,
+    openThreshold: baseline.openThreshold,
+  });
+}
+
+applyBaselineToModules(currentSettings.baseline);
 
 function getApiKey() {
   const key = (process.env.SMARTSPECTRA_API_KEY || '').trim();
@@ -53,6 +94,28 @@ function getAvailableRecordings() {
   ]);
 }
 
+function resetSignalPipeline(metricsMode = 'face') {
+  activeMetricsMode = metricsMode;
+  prevEyeClosed = false;
+  lastPaceEvalMs = 0;
+  detector.reset();
+  readinessTracker.setMetricsMode(metricsMode);
+  readinessTracker.reset();
+  blinkStats.reset();
+  breathingDetector.reset();
+  expressionTone.reset();
+  comfortPace.reset();
+  calibration.cancel();
+  if (currentSettings.baseline) {
+    applyBaselineToModules(currentSettings.baseline);
+  }
+  latestComfortOutput = comfortPace.evaluate({
+    blinkStats: blinkStats.getStats(),
+    breathingIrregularity: breathingDetector.getMetrics(),
+    readiness: readinessTracker.getSnapshot(),
+  });
+}
+
 async function stopActiveSource() {
   if (recorder.isRecording) {
     await recorder.stop();
@@ -65,7 +128,8 @@ async function stopActiveSource() {
   }
   activeMode = 'off';
   isPaused = false;
-  detector.reset();
+  resetSignalPipeline(currentSettings.metricsMode || 'face');
+
   sendToRenderer('auravoice:session-status', {
     mode: 'off',
     cameraActive: false,
@@ -76,13 +140,35 @@ async function stopActiveSource() {
   });
 }
 
-function wireSignalSource(source, mode) {
+function evaluateComfortPaceNow(nowMs = Date.now()) {
+  const readiness = readinessTracker.getSnapshot(nowMs);
+  const stats = blinkStats.getStats(nowMs);
+  const brMetrics = breathingDetector.getMetrics(nowMs);
+
+  latestComfortOutput = comfortPace.evaluate({
+    blinkStats: stats,
+    breathingIrregularity: brMetrics,
+    readiness,
+  });
+
+  // Dynamically apply Comfort Pace minSelectMs to the real LongBlinkDetector!
+  if (!calibration.isActive) {
+    detector.updateConfig({ minSelectMs: latestComfortOutput.minSelectMs });
+  }
+  return { readiness, stats, brMetrics, pace: latestComfortOutput };
+}
+
+function wireSignalSource(source, mode, metricsMode = 'face') {
   activeSource = source;
   activeMode = mode;
   isPaused = false;
-  detector.reset();
+  resetSignalPipeline(metricsMode);
 
   source.on('status', (statusPayload) => {
+    if (statusPayload.metricsMode && statusPayload.metricsMode !== activeMetricsMode) {
+      activeMetricsMode = statusPayload.metricsMode;
+      readinessTracker.setMetricsMode(activeMetricsMode);
+    }
     sendToRenderer('auravoice:session-status', {
       mode,
       paused: isPaused,
@@ -92,6 +178,7 @@ function wireSignalSource(source, mode) {
   });
 
   source.on('validation', (validationPayload) => {
+    readinessTracker.updateValidation(validationPayload);
     sendToRenderer('auravoice:session-status', {
       mode,
       paused: isPaused,
@@ -120,15 +207,79 @@ function wireSignalSource(source, mode) {
   });
 
   source.on('frame', (frame) => {
+    const tsMs = frame.timestampMs || Date.now();
     if (recorder.isRecording) {
       recorder.recordFrame(frame);
     }
 
-    const det = detector.update(frame.ear, frame.timestampMs);
+    // 1. Feed readiness, expression buffer, blink timer, and breathing wave detector.
+    const readiness = readinessTracker.updateFrame(frame);
+    blinkStats.tick(tsMs);
+    if (frame.expressions) {
+      expressionTone.pushSample(frame.expressions, tsMs);
+    }
+    if (readiness.breathing.ready && frame.breathingTrace) {
+      breathingDetector.update(frame.breathingTrace, tsMs);
+    }
 
-    if (det.event) {
-      if (det.event.type === 'pause_toggle') {
+    // 2. Run LongBlinkDetector & mark pre-closure expression anchor on open -> closed edge.
+    const det = detector.update(frame.ear, tsMs);
+    if (det.closed && !prevEyeClosed) {
+      expressionTone.markEyeCloseStart(tsMs);
+    }
+    prevEyeClosed = det.closed;
+
+    // 3. Handle F2 Calibration mode if active (suppresses board tile actions during calibration).
+    if (calibration.isActive) {
+      if (det.event?.type === 'short_blink') {
+        calibration.recordNaturalBlink(det.event.durationMs, tsMs);
+      }
+      const calStep = calibration.ingestFrame(frame, Date.now());
+      const nowWall = Date.now();
+      if (calStep.completed && calStep.result) {
+        const res = calStep.result;
+        currentSettings = store.saveSettings({
+          baseline: res,
+          detector: {
+            closeThreshold: res.closeThreshold,
+            openThreshold: res.openThreshold,
+          },
+        });
+        applyBaselineToModules(res);
+        store.appendEvent({
+          type: 'calibration_completed',
+          durationSec: res.durationSec,
+          openEarMedian: res.openEarMedian,
+          closedEarMin: res.closedEarMin,
+          closeThreshold: res.closeThreshold,
+          openThreshold: res.openThreshold,
+          baselineBlinkRatePerMin: res.baselineBlinkRatePerMin,
+          baselineBlinkDurationMs: res.baselineBlinkDurationMs,
+        });
+        sendToRenderer('auravoice:calibration-update', {
+          completed: true,
+          progress: calStep.progress,
+          result: res,
+          settings: currentSettings,
+          storageStats: store.getStats(),
+        });
+      } else if (nowWall - lastCalibrationPushMs >= 150) {
+        lastCalibrationPushMs = nowWall;
+        sendToRenderer('auravoice:calibration-update', {
+          completed: false,
+          progress: calStep.progress,
+          result: null,
+        });
+      }
+    } else if (det.event) {
+      // 4. Normal Workspace Event Handling
+      if (det.event.type === 'short_blink') {
+        blinkStats.recordNaturalBlink(det.event.durationMs, tsMs);
+        expressionTone.clearEyeCloseAnchor();
+        sendToRenderer('auravoice:detector-event', det.event);
+      } else if (det.event.type === 'pause_toggle') {
         isPaused = !isPaused;
+        expressionTone.clearEyeCloseAnchor();
         store.appendEvent({
           type: isPaused ? 'session_paused' : 'session_resumed',
           trigger: 'long_hold_3s',
@@ -139,26 +290,46 @@ function wireSignalSource(source, mode) {
           paused: isPaused,
         });
       } else if (det.event.type === 'select') {
-        // Suppress tile selections while paused (user can still resume via 3s hold).
         if (!isPaused) {
-          sendToRenderer('auravoice:detector-event', det.event);
+          // Resolve expressive tone from the 1-second window BEFORE the eyes closed!
+          const toneInfo = expressionTone.resolveForSelection(tsMs);
+          sendToRenderer('auravoice:detector-event', {
+            ...det.event,
+            toneInfo,
+          });
+        } else {
+          expressionTone.clearEyeCloseAnchor();
         }
-      } else if (det.event.type === 'short_blink') {
-        sendToRenderer('auravoice:detector-event', det.event);
       }
     }
 
-    // Throttle live UI state frames to ~25 Hz for smooth SVG countdown rings without IPC bloat.
-    const now = Date.now();
-    if (det.event || now - lastFramePushMs >= 38) {
-      lastFramePushMs = now;
+    // 5. Evaluate Comfort Pace every 500ms (or immediately on short blink).
+    const nowWall = Date.now();
+    if (det.event?.type === 'short_blink' || nowWall - lastPaceEvalMs >= 500) {
+      lastPaceEvalMs = nowWall;
+      evaluateComfortPaceNow(tsMs);
+    }
+
+    // 6. Push throttled live telemetry & Bio-HUD state (~25 Hz) to renderer.
+    if (det.event || nowWall - lastFramePushMs >= 38) {
+      lastFramePushMs = nowWall;
+      const liveTone = expressionTone.getToneAt(tsMs);
+      const statsSnap = blinkStats.getStats(tsMs);
       sendToRenderer('auravoice:signal-state', {
         mode,
         paused: isPaused,
+        calibrating: calibration.isActive,
         ear: frame.ear,
+        closeThreshold: detector.config.closeThreshold,
+        openThreshold: detector.config.openThreshold,
         landmarksCount: frame.landmarksCount,
         landmarksStable: frame.landmarksStable,
         sdkBlinking: frame.sdkBlinking,
+        breathingTraceValue: readiness.breathing.ready ? frame.breathingTrace?.value ?? null : null,
+        readiness,
+        blinkStats: statsSnap,
+        comfortPace: latestComfortOutput,
+        liveTone,
         stage: det.stage,
         closed: det.closed,
         holdMs: det.holdMs,
@@ -174,6 +345,14 @@ function registerIpcHandlers() {
   ipcMain.handle('auravoice:bootstrap', () => {
     currentSettings = store.loadSettings();
     detector.updateConfig(currentSettings.detector);
+    expressionTone.setManualOverride(currentSettings.toneOverride || 'auto');
+    comfortPace.updateConfig({
+      mode: currentSettings.paceMode || 'comfort',
+      baseScanIntervalMs: currentSettings.scanIntervalMs || 1600,
+      baseMinSelectMs: currentSettings.detector?.minSelectMs || 600,
+    });
+    applyBaselineToModules(currentSettings.baseline);
+
     return {
       hasApiKey: Boolean(getApiKey()),
       sdkVersion: SmartSpectraAdapter.sdkVersion,
@@ -191,10 +370,13 @@ function registerIpcHandlers() {
     const mode = options.mode || 'mock';
     await stopActiveSource();
 
+    const requestedMetricsMode = options.metricsMode === 'all' ? 'all' : 'face';
+    currentSettings = store.saveSettings({ metricsMode: requestedMetricsMode });
+
     store.appendEvent({
       type: 'consent_accepted_session_start',
       mode,
-      metricsMode: options.metricsMode || currentSettings.metricsMode,
+      metricsMode: requestedMetricsMode,
     });
 
     if (mode === 'live') {
@@ -202,20 +384,19 @@ function registerIpcHandlers() {
       if (!apiKey) {
         return { ok: false, error: 'Missing valid SMARTSPECTRA_API_KEY in .env.' };
       }
-      const metricsMode = options.metricsMode === 'all' ? 'all' : 'face';
       const adapter = new SmartSpectraAdapter({
         apiKey,
-        metricsMode,
+        metricsMode: requestedMetricsMode,
         cameraId: options.cameraId || null,
       });
-      wireSignalSource(adapter, 'live');
+      wireSignalSource(adapter, 'live', requestedMetricsMode);
       try {
         adapter.start();
       } catch (err) {
         await stopActiveSource();
         return { ok: false, error: err.message };
       }
-      return { ok: true, mode: 'live', metricsMode };
+      return { ok: true, mode: 'live', metricsMode: requestedMetricsMode };
     }
 
     if (mode === 'replay') {
@@ -226,7 +407,7 @@ function registerIpcHandlers() {
         speed: options.speed || 1.0,
         loop: Boolean(options.loop),
       });
-      wireSignalSource(replayer, 'replay');
+      wireSignalSource(replayer, 'replay', 'face');
       try {
         await replayer.start();
       } catch (err) {
@@ -237,10 +418,10 @@ function registerIpcHandlers() {
     }
 
     // Default: Mock Mode (zero camera / zero API key required).
-    const mock = new MockSignalSource();
-    wireSignalSource(mock, 'mock');
+    const mock = new MockSignalSource({ includeVitals: requestedMetricsMode === 'all' });
+    wireSignalSource(mock, 'mock', mock.metricsMode);
     mock.start();
-    return { ok: true, mode: 'mock' };
+    return { ok: true, mode: 'mock', metricsMode: mock.metricsMode };
   });
 
   ipcMain.handle('auravoice:stop-session', async () => {
@@ -266,16 +447,64 @@ function registerIpcHandlers() {
   ipcMain.handle('auravoice:update-settings', (_event, patch = {}) => {
     currentSettings = store.saveSettings(patch);
     detector.updateConfig(currentSettings.detector);
-    return { ok: true, settings: currentSettings };
+    comfortPace.updateConfig({
+      mode: currentSettings.paceMode || 'comfort',
+      baseScanIntervalMs: currentSettings.scanIntervalMs || 1600,
+      baseMinSelectMs: currentSettings.detector?.minSelectMs || 600,
+    });
+    if (patch.toneOverride) {
+      expressionTone.setManualOverride(patch.toneOverride);
+    }
+    const evalOut = evaluateComfortPaceNow();
+    return { ok: true, settings: currentSettings, comfortPace: evalOut.pace };
+  });
+
+  ipcMain.handle('auravoice:set-pace-mode', (_event, mode) => {
+    const normalized = mode === 'fixed' ? 'fixed' : 'comfort';
+    currentSettings = store.saveSettings({ paceMode: normalized });
+    comfortPace.setMode(normalized);
+    const evalOut = evaluateComfortPaceNow();
+    store.appendEvent({ type: 'pace_mode_changed', mode: normalized });
+    return { ok: true, mode: normalized, comfortPace: evalOut.pace };
+  });
+
+  ipcMain.handle('auravoice:set-tone-override', (_event, override) => {
+    expressionTone.setManualOverride(override);
+    currentSettings = store.saveSettings({ toneOverride: expressionTone.manualOverride });
+    return { ok: true, toneOverride: expressionTone.manualOverride };
+  });
+
+  ipcMain.handle('auravoice:start-calibration', (_event, durationMs) => {
+    const targetMs =
+      typeof durationMs === 'number' && durationMs >= 5000
+        ? durationMs
+        : activeMode === 'mock'
+          ? 15_000
+          : 60_000;
+    const progress = calibration.start(targetMs, Date.now());
+    detector.reset();
+    store.appendEvent({ type: 'calibration_started', durationSec: Math.round(targetMs / 1000) });
+    return { ok: true, progress };
+  });
+
+  ipcMain.handle('auravoice:cancel-calibration', () => {
+    calibration.cancel();
+    detector.reset();
+    return { ok: true };
   });
 
   ipcMain.handle('auravoice:record-event', (_event, event) => {
+    if (event?.type === 'undo') {
+      blinkStats.recordUndo(Date.now());
+      evaluateComfortPaceNow();
+    }
     const saved = store.appendEvent(event);
     return {
       ok: true,
       event: saved,
       recentPhrases: store.getRecentPhrases(3),
       storageStats: store.getStats(),
+      comfortPace: latestComfortOutput,
     };
   });
 
@@ -283,9 +512,17 @@ function registerIpcHandlers() {
     if (recorder.isRecording) {
       await recorder.stop();
     }
+    calibration.cancel();
     store.deleteAllData();
     currentSettings = store.loadSettings();
     detector.updateConfig(currentSettings.detector);
+    expressionTone.setManualOverride('auto');
+    comfortPace.updateConfig({
+      mode: currentSettings.paceMode,
+      baseScanIntervalMs: currentSettings.scanIntervalMs,
+      baseMinSelectMs: currentSettings.detector.minSelectMs,
+    });
+    resetSignalPipeline(activeMetricsMode);
     return {
       ok: true,
       settings: currentSettings,
@@ -332,6 +569,31 @@ function registerIpcHandlers() {
     if (activeSource instanceof MockSignalSource) {
       activeSource.triggerTimedClosure(durationMs);
       return { ok: true };
+    }
+    return { ok: false };
+  });
+
+  ipcMain.handle('auravoice:mock-set-fatigue', (_event, level) => {
+    if (activeSource instanceof MockSignalSource) {
+      activeSource.setFatigueLevel(level);
+      return { ok: true, level };
+    }
+    return { ok: false };
+  });
+
+  ipcMain.handle('auravoice:mock-set-expression', (_event, preset) => {
+    if (activeSource instanceof MockSignalSource) {
+      activeSource.setExpressionPreset(preset);
+      return { ok: true, preset };
+    }
+    return { ok: false };
+  });
+
+  ipcMain.handle('auravoice:mock-set-vitals', (_event, enabled) => {
+    if (activeSource instanceof MockSignalSource) {
+      activeSource.setIncludeVitals(Boolean(enabled));
+      readinessTracker.setMetricsMode(activeSource.metricsMode);
+      return { ok: true, metricsMode: activeSource.metricsMode };
     }
     return { ok: false };
   });

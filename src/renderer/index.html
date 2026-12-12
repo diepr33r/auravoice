@@ -18,7 +18,7 @@
         <div class="brand-badge">AuraVoice · Hands-Free Communication Aid</div>
         <h1>Camera Consent &amp; Data Handling</h1>
         <p class="consent-lead">
-          AuraVoice uses your webcam to turn deliberate long blinks into spoken words.
+          AuraVoice uses your webcam to turn deliberate long blinks into spoken words with fatigue-aware Comfort Pace.
           <strong>Your camera stays completely OFF until you explicitly agree below.</strong>
         </p>
       </div>
@@ -28,7 +28,7 @@
           <div class="privacy-icon">👁️</div>
           <div>
             <h2>Signals Read</h2>
-            <p>Reads 478 facial landmarks to measure eye openness (long-blink selection) and facial expressions. Optional breathing &amp; pulse signals can be enabled in Full Vitals mode.</p>
+            <p>Reads 478 facial landmarks (eye-openness long-blink selection) and facial expressions (expressive voice tone). Optional breathing &amp; pulse signals can be enabled in Full Vitals mode.</p>
           </div>
         </div>
         <div class="privacy-item">
@@ -49,14 +49,14 @@
           <div class="privacy-icon">⏸️</div>
           <div>
             <h2>Pause &amp; Delete Anytime</h2>
-            <p>Hold eyes closed for <strong>3 seconds</strong> or press <code>Space</code> / <code>Ctrl+Shift+P</code> to pause or resume. Use <strong>Delete All Data</strong> anytime to erase all local logs and settings.</p>
+            <p>Hold eyes closed for <strong>3 seconds</strong> or press <code>Space</code> / <code>Ctrl+Shift+P</code> to pause or resume. Use <strong>Delete All Data</strong> anytime to erase all local logs and baselines.</p>
           </div>
         </div>
       </section>
 
       <div class="consent-options-row">
         <label class="mode-select-label" for="consentMetricsMode">
-          Live Posture Mode:
+          Posture / Sensing Mode:
           <select id="consentMetricsMode">
             <option value="face" selected>Relaxed Posture — Face Only (works sitting or reclining)</option>
             <option value="all">Full Vitals — Face + Breathing + Cardio (requires chest in view)</option>
@@ -110,7 +110,7 @@
   </main>
 
   <!-- =========================================================
-       SCREEN 2: MAIN AURAVOICE WORKSPACE (F3, F4, F6)
+       SCREEN 2: MAIN AURAVOICE WORKSPACE (F2, F3, F4, F5, F6, BIO-HUD)
        ========================================================= -->
   <div id="appWorkspace" class="workspace hidden">
     <!-- TOP PRIVACY & CAMERA STATUS BAR -->
@@ -128,29 +128,41 @@
       </div>
 
       <div class="top-controls">
+        <button id="paceModeBtn" class="btn btn-comfort" title="Toggle Fatigue-Aware Comfort Pace vs Fixed Pace lock">
+          ⚡ Comfort Pace
+        </button>
+        <button id="calibrateBtn" class="btn btn-outline" title="Run personal 60s baseline calibration (15s in Mock)">
+          🎯 Calibrate
+        </button>
+        <button id="toggleHudBtn" class="btn btn-outline active-toggle" title="Show or hide Explainable Live Bio-HUD">
+          📊 Bio-HUD
+        </button>
         <label class="voice-picker" for="voiceSelect">
-          <span>Voice:</span>
           <select id="voiceSelect" aria-label="Speech voice"></select>
         </label>
         <button id="pauseBtn" class="btn btn-warning" title="Space or Ctrl+Shift+P">
           ⏸ Pause <kbd>Space</kbd>
         </button>
         <button id="recordBtn" class="btn btn-outline" title="Record numeric EAR signals only (no video)">
-          ⏺ Record Signals
+          ⏺ Record
         </button>
         <button id="stopCameraBtn" class="btn btn-outline" title="Turn off camera and return to Consent screen">
-          ⏹ Stop / Modes
+          ⏹ Modes
         </button>
-        <button id="deleteDataBtn" class="btn btn-danger" title="Permanently delete all local logs and settings">
-          🗑 Delete All Data
+        <button id="deleteDataBtn" class="btn btn-danger" title="Permanently delete all local logs and baselines">
+          🗑 Delete All
         </button>
       </div>
     </header>
 
-    <!-- LISTENER BANNER (F4: HUGE TEXT FOR CAREGIVER / NOISY ROOMS + RECENT 3 PHRASES) -->
+    <!-- LISTENER BANNER (F4: HUGE TEXT + EXPRESSIVE TONE BADGE + RECENT 3 PHRASES) -->
     <section class="listener-banner" aria-label="Spoken phrase banner">
+      <div id="listenerToneBadge" class="listener-tone-badge tone-calm" title="Detected or overridden voice tone">
+        <span id="listenerToneEmoji" class="tone-badge-emoji">😐</span>
+        <span id="listenerToneLabel" class="tone-badge-label">Calm</span>
+      </div>
       <div class="listener-main">
-        <div class="listener-label">SPOKEN PHRASE</div>
+        <div class="listener-label">SPOKEN PHRASE · <span id="listenerToneSource">AUTO EXPRESSION</span></div>
         <div id="listenerText" class="listener-text" aria-live="assertive">
           Hold eyes closed for 0.6s on any highlighted tile to speak
         </div>
@@ -166,10 +178,19 @@
       </div>
     </section>
 
-    <!-- MULTI-CONTEXT BOARD TABS + HANDS-FREE BOARD SWITCHER -->
-    <section class="board-bar" aria-label="Context phrase boards">
+    <!-- MULTI-CONTEXT BOARD TABS + MANUAL TONE OVERRIDE + HANDS-FREE BOARD SWITCHER -->
+    <section class="board-bar" aria-label="Context phrase boards and tone override">
       <div id="boardTabs" class="board-tabs" role="tablist"></div>
+
       <div class="board-bar-right">
+        <div class="tone-override-group" role="group" aria-label="Voice Tone Override">
+          <span class="group-label">Tone:</span>
+          <button class="tone-pill active" data-tone-override="auto" title="Detect from 1s facial expression before blink">Auto</button>
+          <button class="tone-pill" data-tone-override="warm" title="Manual override: Warm">😊 Warm</button>
+          <button class="tone-pill" data-tone-override="curious" title="Manual override: Curious">❓ Curious</button>
+          <button class="tone-pill" data-tone-override="calm" title="Manual override: Calm">😐 Calm</button>
+        </div>
+
         <button id="handsFreeNextBoardBtn" class="scannable-switch-btn" data-scan-slot="next-board">
           <span class="switch-label">🔄 Next Board</span>
           <svg class="mini-ring" viewBox="0 0 36 36" aria-hidden="true">
@@ -179,12 +200,12 @@
         </button>
         <label class="toggle-chip" title="Include Next Board button in hands-free auto-scan">
           <input type="checkbox" id="scanBoardSwitchToggle" checked />
-          <span>Hands-free board switch</span>
+          <span>Hands-free switch</span>
         </label>
       </div>
     </section>
 
-    <!-- PAUSE / HOLD STATUS STRIP -->
+    <!-- HOLD / PAUSE BANNERS -->
     <div id="holdBanner" class="hold-banner hidden" role="status" aria-live="polite">
       <span id="holdBannerText">Holding blink...</span>
       <div class="hold-progress-track">
@@ -200,19 +221,65 @@
     <!-- F3: 3x3 AUTO-SCANNING PHRASE GRID -->
     <main id="phraseGrid" class="phrase-grid" aria-label="Auto-scanning phrase board"></main>
 
-    <!-- MOCK / REPLAY INTERACTIVE CONTROLS -->
+    <!-- EXPLAINABLE LIVE BIO-HUD (DOCKED CLEANLY BELOW GRID — NEVER COVERS 3x3 TILES) -->
+    <section id="bioHudPanel" class="bio-hud" aria-label="Explainable Live Bio-HUD">
+      <div class="bio-hud-top">
+        <div class="bio-hud-explain">
+          <span class="hud-tag">LIVE BIO-HUD</span>
+          <span id="comfortExplainText" class="explain-text">
+            Comfort Pace warming up · Scan 1.6s · Long-blink 0.60s
+          </span>
+        </div>
+        <div class="readiness-badges" id="readinessBadges">
+          <span class="r-badge waiting" data-sig="ear">EAR: WAITING</span>
+          <span class="r-badge waiting" data-sig="expressions">EXPR: WAITING</span>
+          <span class="r-badge face-only" data-sig="breathing">BREATH: FACE-ONLY</span>
+          <span class="r-badge face-only" data-sig="pulse">PULSE: FACE-ONLY</span>
+          <span class="r-badge face-only" data-sig="hrv">HRV: FACE-ONLY</span>
+        </div>
+      </div>
+      <div class="bio-hud-charts">
+        <div class="chart-card">
+          <div class="chart-header">
+            <span>Eye Openness (EAR · 478 Landmarks)</span>
+            <span id="hudBlinkStatsText" class="chart-meta">Blinks/min: -- · Avg dur: --</span>
+          </div>
+          <canvas id="earCanvas" width="440" height="62"></canvas>
+        </div>
+        <div class="chart-card">
+          <div class="chart-header">
+            <span>Breathing Wave (upperTrace · Full Vitals)</span>
+            <span id="hudBaselineText" class="chart-meta">Baseline: Default (Phase 0)</span>
+          </div>
+          <canvas id="breathingCanvas" width="440" height="62"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- MOCK / REPLAY INTERACTIVE CONTROLS (UPGRADED WITH FATIGUE & EXPRESSION SIMULATORS) -->
     <section id="simBar" class="sim-bar hidden" aria-label="Mock and Replay controls">
       <div class="sim-bar-left">
         <span id="simModeBadge" class="sim-badge">MOCK MODE</span>
-        <span id="simHintText" class="sim-hint">
-          Hold <kbd>B</kbd> (or button) to simulate eye closure · <kbd>N</kbd> natural blink (ignored) · <kbd>L</kbd> long blink (select) · <kbd>P</kbd> 3s pause hold
-        </span>
-      </div>
-      <div id="mockButtons" class="sim-actions">
-        <button id="mockHoldBtn" class="btn btn-primary">👁 Hold Blink (<kbd>B</kbd>)</button>
-        <button id="mockShortBtn" class="btn btn-outline">Natural Blink 180ms (<kbd>N</kbd>)</button>
-        <button id="mockLongBtn" class="btn btn-secondary">Long Blink 800ms (<kbd>L</kbd>)</button>
-        <button id="mockPauseBtn" class="btn btn-warning">3s Pause Hold (<kbd>P</kbd>)</button>
+        <div id="mockButtons" class="sim-actions">
+          <button id="mockHoldBtn" class="btn btn-sm btn-primary">👁 Hold (<kbd>B</kbd>)</button>
+          <button id="mockShortBtn" class="btn btn-sm btn-outline">Blink (<kbd>N</kbd>)</button>
+          <button id="mockLongBtn" class="btn btn-sm btn-secondary">Select (<kbd>L</kbd>)</button>
+          <button id="mockPauseBtn" class="btn btn-sm btn-warning">3s Pause (<kbd>P</kbd>)</button>
+          <span class="sim-sep">|</span>
+          <span class="sim-sub-label">Fatigue:</span>
+          <button class="btn btn-xs sim-fatigue active" data-fatigue="fresh">Fresh</button>
+          <button class="btn btn-xs sim-fatigue" data-fatigue="mild">Mild</button>
+          <button class="btn btn-xs sim-fatigue" data-fatigue="high">High</button>
+          <span class="sim-sep">|</span>
+          <span class="sim-sub-label">Face:</span>
+          <button class="btn btn-xs sim-expr active" data-expr="neutral">😐</button>
+          <button class="btn btn-xs sim-expr" data-expr="happy">😊</button>
+          <button class="btn btn-xs sim-expr" data-expr="surprise">❓</button>
+          <label class="toggle-chip">
+            <input type="checkbox" id="mockVitalsToggle" />
+            <span>Sim Vitals</span>
+          </label>
+        </div>
       </div>
       <div id="replayProgressWrap" class="replay-progress-wrap hidden">
         <span id="replayProgressText">Replay: 0%</span>
@@ -223,12 +290,12 @@
     <!-- COMPACT SETTINGS & TRANSPARENCY FOOTER -->
     <footer class="bottom-bar">
       <div class="tuning-controls">
-        <label>
-          Scan Speed: <strong id="scanSpeedVal">1.8s</strong>
-          <input id="scanSpeedSlider" type="range" min="1200" max="3000" step="100" value="1800" />
+        <label title="Base scan interval (adjusted automatically in Comfort Pace mode)">
+          Base Scan: <strong id="scanSpeedVal">1.6s</strong>
+          <input id="scanSpeedSlider" type="range" min="1200" max="3000" step="100" value="1600" />
         </label>
-        <label>
-          Long-Blink Threshold: <strong id="blinkMsVal">0.6s</strong>
+        <label title="Base long-blink threshold (adjusted automatically in Comfort Pace mode)">
+          Base Blink: <strong id="blinkMsVal">0.60s</strong>
           <input id="blinkMsSlider" type="range" min="400" max="1200" step="50" value="600" />
         </label>
         <label class="toggle-chip">
@@ -240,6 +307,34 @@
         <span id="storageStatsText">Local log: 0 events · 0 video frames stored · Telemetry OFF</span>
       </div>
     </footer>
+
+    <!-- F2: PERSONAL 60s CALIBRATION MODAL -->
+    <div id="calibrationModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="calModalTitle">
+      <div class="modal-card">
+        <div class="brand-badge">F2 · Personal Baseline Calibration</div>
+        <h2 id="calModalTitle">Calibrating Your Natural Baseline</h2>
+        <p id="calPromptText" class="cal-prompt">
+          Step 1/2: Look naturally at the screen and blink normally to measure your personal baseline.
+        </p>
+        <div class="cal-progress-wrap">
+          <div class="cal-progress-track">
+            <div id="calProgressFill" class="cal-progress-fill"></div>
+          </div>
+          <div class="cal-meta-row">
+            <span id="calStageBadge">Stage 1 / 2 · Natural Baseline</span>
+            <strong id="calRemainingText">60s remaining</strong>
+          </div>
+        </div>
+        <div class="cal-live-readout">
+          <span>Live EAR: <strong id="calLiveEar">--</strong></span>
+          <span class="divider">|</span>
+          <span>Stage 2 Tip: Close eyes firmly ~1s (2–3x) when prompted (or press <kbd>L</kbd> in Mock Mode).</span>
+        </div>
+        <div class="modal-actions">
+          <button id="calCancelBtn" class="btn btn-outline">Skip / Keep Defaults</button>
+        </div>
+      </div>
+    </div>
 
     <!-- TOAST FEEDBACK -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
