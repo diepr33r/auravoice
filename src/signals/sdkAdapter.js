@@ -1,0 +1,316 @@
+import EventEmitter from 'node:events';
+import {
+  SmartSpectraSDK,
+  CameraSelection,
+  ProcessingStatus,
+  ValidationCode,
+  SmartSpectraErrorCode,
+  SmartSpectraLogLevel,
+  faceMetrics,
+  breathingMetrics,
+  cardioMetrics,
+} from '@smartspectra/node-sdk';
+import { decodeMetrics, presage } from '@smartspectra/node-sdk/messages';
+import { computeEyeOpenness } from '../detectors/eyeOpenness.js';
+
+const ExpressionType = presage.smartspectra.ExpressionType;
+
+function invertEnum(obj) {
+  const map = new Map();
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v === 'number') map.set(v, k);
+  }
+  return map;
+}
+
+const PROCESSING_STATUS_NAMES = invertEnum(ProcessingStatus);
+const VALIDATION_CODE_NAMES = invertEnum(ValidationCode);
+const ERROR_CODE_NAMES = invertEnum(SmartSpectraErrorCode);
+const EXPRESSION_TYPE_NAMES = invertEnum(ExpressionType);
+
+function toNum(val) {
+  if (val == null) return null;
+  if (typeof val === 'number') return val;
+  if (typeof val === 'object' && typeof val.toNumber === 'function') return val.toNumber();
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Resolve metric bundles. Never requests the 5 Unavailable breathing metrics
+ * (BREATHING_AMPLITUDE, APNEA, RESPIRATORY_LINE_LENGTH, BASELINE, INHALE_EXHALE_RATIO).
+ *
+ * - 'face': Relaxed Posture mode (bypasses kChestNotVisible so users in any posture can communicate).
+ * - 'all': Full Vitals mode (face + breathing + cardio; requires upper chest visibility).
+ */
+export function resolveMetricBundle(metricsMode = 'face') {
+  if (metricsMode === 'all') {
+    return [...faceMetrics, ...breathingMetrics, ...cardioMetrics];
+  }
+  return [...faceMetrics];
+}
+
+export class SmartSpectraAdapter extends EventEmitter {
+  /**
+   * @param {Object} options
+   * @param {string} options.apiKey
+   * @param {'face' | 'all'} [options.metricsMode='face']
+   * @param {string | null} [options.cameraId=null]
+   */
+  constructor(options = {}) {
+    super();
+    this.apiKey = (options.apiKey || '').trim();
+    this.metricsMode = options.metricsMode === 'all' ? 'all' : 'face';
+    this.cameraId = options.cameraId || null;
+
+    this._sdk = null;
+    this._running = false;
+    this._stopping = false;
+    this._retryCount = 0;
+    this._latestSdkBlink = false;
+    this._latestSdkTalk = false;
+    this._latestExpressions = null;
+    this._latestBreathingRate = null;
+    this._latestBreathingTrace = null;
+    this._latestPulseRate = null;
+    this._latestHrv = null;
+  }
+
+  static listCameras() {
+    try {
+      return SmartSpectraSDK.availableCameras();
+    } catch {
+      return [];
+    }
+  }
+
+  static get sdkVersion() {
+    return SmartSpectraSDK.version;
+  }
+
+  get isRunning() {
+    return this._running;
+  }
+
+  start() {
+    if (this._running) return;
+    if (!this.apiKey || this.apiKey === 'your_api_key_here') {
+      const err = new Error('Missing valid SMARTSPECTRA_API_KEY in .env.');
+      err.code = 'MISSING_API_KEY';
+      throw err;
+    }
+
+    this._stopping = false;
+    this._retryCount = 0;
+
+    // Privacy guarantee: enableTelemetry is strictly locked to false.
+    const sdk = new SmartSpectraSDK({
+      apiKey: this.apiKey,
+      requestedMetrics: resolveMetricBundle(this.metricsMode),
+      enableTelemetry: false,
+      logLevel: SmartSpectraLogLevel.kWarning,
+    });
+
+    this._sdk = sdk;
+
+    sdk.on('processingStatus', (status) => {
+      const statusName = PROCESSING_STATUS_NAMES.get(status) || `STATUS_${status}`;
+      const cameraActive =
+        status === ProcessingStatus.kStarting || status === ProcessingStatus.kRunning;
+      this.emit('status', {
+        source: 'live',
+        status,
+        statusName,
+        cameraActive,
+        metricsMode: this.metricsMode,
+      });
+    });
+
+    sdk.on('validationStatus', (code, timestampUs, hint) => {
+      const codeName = VALIDATION_CODE_NAMES.get(code) || `CODE_${code}`;
+      this.emit('validation', {
+        source: 'live',
+        code,
+        codeName,
+        hint: hint || '',
+        ok: code === ValidationCode.kOk,
+        timestampMs: (toNum(timestampUs) || Date.now() * 1000) / 1000,
+      });
+    });
+
+    sdk.on('error', (code, message, retryable) => {
+      const codeName = ERROR_CODE_NAMES.get(code) || `ERR_${code}`;
+      this.emit('error_event', {
+        source: 'live',
+        code,
+        codeName,
+        message: message || '',
+        retryable: Boolean(retryable),
+      });
+
+      // Automatically recover from transient startup camera timestamp gaps.
+      if (retryable && !this._stopping && this._retryCount < 3) {
+        this._retryCount += 1;
+        setTimeout(() => {
+          if (this._stopping || !this._sdk) return;
+          try {
+            this._sdk.reset();
+            this._sdk.start();
+          } catch (err) {
+            this.emit('error_event', {
+              source: 'live',
+              code: err.code ?? -1,
+              codeName: 'RECOVERY_FAILED',
+              message: err.message,
+              retryable: false,
+            });
+          }
+        }, 500);
+      }
+    });
+
+    sdk.on('metrics', (buf, timestampUs) => {
+      let decoded;
+      try {
+        decoded = decodeMetrics(buf);
+      } catch {
+        return;
+      }
+
+      const packetTsMs = (toNum(timestampUs) || Date.now() * 1000) / 1000;
+
+      if (decoded.face) {
+        const blinks = decoded.face.blinking || [];
+        if (blinks.length > 0) {
+          this._latestSdkBlink = Boolean(blinks[blinks.length - 1].detected);
+        }
+
+        const talks = decoded.face.talking || [];
+        if (talks.length > 0) {
+          this._latestSdkTalk = Boolean(talks[talks.length - 1].detected);
+        }
+
+        const exprs = decoded.face.expression || [];
+        if (exprs.length > 0) {
+          const latestExpr = exprs[exprs.length - 1];
+          const scores = {};
+          for (const s of latestExpr.scores || []) {
+            const name = EXPRESSION_TYPE_NAMES.get(s.type ?? 0) || `TYPE_${s.type}`;
+            scores[name] = Number(s.confidence ?? 0);
+          }
+          this._latestExpressions = {
+            stable: Boolean(latestExpr.stable),
+            scores,
+          };
+        }
+      }
+
+      if (decoded.breathing) {
+        const rates = decoded.breathing.rate || [];
+        if (rates.length > 0) {
+          const latest = rates[rates.length - 1];
+          this._latestBreathingRate = {
+            value: latest.value ?? null,
+            confidence: latest.confidence ?? 0,
+            stable: Boolean(latest.stable),
+          };
+        }
+        const traces = decoded.breathing.upperTrace || [];
+        if (traces.length > 0) {
+          const latest = traces[traces.length - 1];
+          this._latestBreathingTrace = {
+            value: latest.value ?? null,
+            stable: Boolean(latest.stable),
+          };
+        }
+      }
+
+      if (decoded.cardio) {
+        const pulses = decoded.cardio.pulseRate || [];
+        if (pulses.length > 0) {
+          const latest = pulses[pulses.length - 1];
+          this._latestPulseRate = {
+            value: latest.value ?? null,
+            confidence: latest.confidence ?? 0,
+            stable: Boolean(latest.stable),
+          };
+        }
+        const hrvs = decoded.cardio.hrv || [];
+        if (hrvs.length > 0) {
+          const latest = hrvs[hrvs.length - 1];
+          this._latestHrv = {
+            rmssd: latest.rmssd ?? null,
+            sdnn: latest.sdnn ?? null,
+            confidence: latest.confidence ?? 0,
+            stable: Boolean(latest.stable),
+          };
+        }
+      }
+
+      const landmarkList = decoded.face?.landmarks || [];
+      if (landmarkList.length > 0) {
+        for (const lm of landmarkList) {
+          const pts = lm.value || [];
+          const openness = computeEyeOpenness(pts);
+          const tsMs = lm.timestamp ? toNum(lm.timestamp) / 1000 : packetTsMs;
+          this.emit('frame', {
+            source: 'live',
+            timestampMs: tsMs,
+            ear: openness.ear,
+            leftEar: openness.leftEar,
+            rightEar: openness.rightEar,
+            landmarksCount: pts.length,
+            landmarksStable: Boolean(lm.stable),
+            sdkBlinking: this._latestSdkBlink,
+            sdkTalking: this._latestSdkTalk,
+            expressions: this._latestExpressions,
+            breathingRate: this._latestBreathingRate,
+            breathingTrace: this._latestBreathingTrace,
+            pulseRate: this._latestPulseRate,
+            hrv: this._latestHrv,
+          });
+        }
+      }
+    });
+
+    // Windows-safe camera selection: never use .front or .back.
+    const selection = this.cameraId
+      ? CameraSelection.byId(this.cameraId)
+      : CameraSelection.default;
+
+    sdk.useCamera(selection);
+    sdk.start();
+    this._running = true;
+  }
+
+  async stop() {
+    if (!this._sdk) {
+      this._running = false;
+      return;
+    }
+
+    this._stopping = true;
+    const sdk = this._sdk;
+    this._sdk = null;
+    this._running = false;
+
+    try {
+      await sdk.stopAsync();
+    } catch {
+      // Ignore stop errors during teardown.
+    }
+    try {
+      await sdk.destroy();
+    } catch {
+      // Ignore destroy errors during teardown.
+    }
+
+    this.emit('status', {
+      source: 'live',
+      status: ProcessingStatus.kIdle,
+      statusName: 'kIdle',
+      cameraActive: false,
+      metricsMode: this.metricsMode,
+    });
+  }
+}

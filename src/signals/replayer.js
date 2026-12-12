@@ -1,0 +1,227 @@
+import EventEmitter from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { computeEyeOpenness } from '../detectors/eyeOpenness.js';
+
+/**
+ * Discover available JSONL recordings from spike/recordings and data/recordings.
+ *
+ * @param {string[]} searchDirs
+ * @returns {Array<{ name: string, path: string, sizeBytes: number, mtimeMs: number }>}
+ */
+export function listRecordings(searchDirs = []) {
+  const results = [];
+  for (const dir of searchDirs) {
+    if (!dir || !fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir)) {
+      if (!entry.endsWith('.jsonl')) continue;
+      const fullPath = path.join(dir, entry);
+      const stat = fs.statSync(fullPath);
+      if (stat.isFile() && stat.size > 0) {
+        results.push({
+          name: entry,
+          path: fullPath,
+          sizeBytes: stat.size,
+          mtimeMs: stat.mtimeMs,
+        });
+      }
+    }
+  }
+  return results.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+/**
+ * Load normalized EAR signal frames from either:
+ *   - Phase 0 spike/log-signals.mjs JSONL recordings (raw 478-point face landmarks), or
+ *   - AuraVoice SignalRecorder JSONL recordings (pre-computed EAR frames).
+ *
+ * @param {string} filePath
+ * @returns {Promise<Array<object>>}
+ */
+export async function loadRecordingFrames(filePath) {
+  const frames = [];
+  const rl = readline.createInterface({
+    input: fs.createReadStream(filePath, { encoding: 'utf8' }),
+    crlfDelay: Infinity,
+  });
+
+  let latestSdkBlink = false;
+  let latestSdkTalk = false;
+  let latestExpressions = null;
+
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+
+    if (rec.type === 'signal_frame' && typeof rec.ear === 'number') {
+      frames.push({
+        source: 'replay',
+        timestampMs: rec.timestampMs,
+        ear: rec.ear,
+        leftEar: rec.leftEar ?? rec.ear,
+        rightEar: rec.rightEar ?? rec.ear,
+        landmarksCount: rec.landmarksCount ?? 478,
+        landmarksStable: Boolean(rec.landmarksStable ?? true),
+        sdkBlinking: Boolean(rec.sdkBlinking),
+        sdkTalking: Boolean(rec.sdkTalking),
+        expressions: rec.expressions ?? null,
+      });
+      continue;
+    }
+
+    if (rec.type !== 'metrics' || !rec.face) continue;
+
+    if (Array.isArray(rec.face.blinking) && rec.face.blinking.length > 0) {
+      latestSdkBlink = Boolean(rec.face.blinking[rec.face.blinking.length - 1].detected);
+    }
+    if (Array.isArray(rec.face.talking) && rec.face.talking.length > 0) {
+      latestSdkTalk = Boolean(rec.face.talking[rec.face.talking.length - 1].detected);
+    }
+    if (Array.isArray(rec.face.expression) && rec.face.expression.length > 0) {
+      const ex = rec.face.expression[rec.face.expression.length - 1];
+      const scores = {};
+      for (const s of ex.scores || []) {
+        scores[s.name || `TYPE_${s.type}`] = Number(s.confidence ?? 0);
+      }
+      latestExpressions = { stable: Boolean(ex.stable), scores };
+    }
+
+    if (Array.isArray(rec.face.landmarks)) {
+      for (const lm of rec.face.landmarks) {
+        const pts = lm.value || [];
+        const openness = computeEyeOpenness(pts);
+        if (!openness.valid) continue;
+        const tsMs =
+          typeof lm.timestamp === 'number' && lm.timestamp > 0
+            ? lm.timestamp / 1000
+            : rec.wallTimeMs;
+        frames.push({
+          source: 'replay',
+          timestampMs: tsMs,
+          ear: openness.ear,
+          leftEar: openness.leftEar,
+          rightEar: openness.rightEar,
+          landmarksCount: pts.length,
+          landmarksStable: Boolean(lm.stable),
+          sdkBlinking: latestSdkBlink,
+          sdkTalking: latestSdkTalk,
+          expressions: latestExpressions,
+        });
+      }
+    }
+  }
+
+  frames.sort((a, b) => a.timestampMs - b.timestampMs);
+  return frames;
+}
+
+/**
+ * Replays recorded numeric JSONL signals in real time through the same
+ * EventEmitter interface as SmartSpectraAdapter and MockSignalSource.
+ */
+export class SignalReplayer extends EventEmitter {
+  constructor(filePath, options = {}) {
+    super();
+    this.filePath = filePath;
+    this.speed = Math.max(0.25, Number(options.speed) || 1.0);
+    this.loop = Boolean(options.loop);
+
+    this._frames = [];
+    this._index = 0;
+    this._timer = null;
+    this._running = false;
+    this._baseOriginMs = 0;
+    this._wallStartMs = 0;
+  }
+
+  get isRunning() {
+    return this._running;
+  }
+
+  async start() {
+    if (this._running) return;
+    this._frames = await loadRecordingFrames(this.filePath);
+    if (this._frames.length === 0) {
+      throw new Error(`No valid EAR/landmark frames found in ${path.basename(this.filePath)}`);
+    }
+
+    this._running = true;
+    this._index = 0;
+    this._baseOriginMs = this._frames[0].timestampMs;
+    this._wallStartMs = Date.now();
+
+    this.emit('status', {
+      source: 'replay',
+      status: 3,
+      statusName: 'kRunning',
+      cameraActive: false,
+      metricsMode: 'replay',
+      fileName: path.basename(this.filePath),
+      totalFrames: this._frames.length,
+    });
+
+    this.emit('validation', {
+      source: 'replay',
+      code: 0,
+      codeName: 'kOk',
+      hint: `Replaying ${path.basename(this.filePath)} (${this._frames.length} frames)`,
+      ok: true,
+      timestampMs: Date.now(),
+    });
+
+    this._scheduleNext();
+  }
+
+  _scheduleNext() {
+    if (!this._running) return;
+    if (this._index >= this._frames.length) {
+      if (this.loop) {
+        this._index = 0;
+        this._wallStartMs = Date.now();
+      } else {
+        this.emit('replay_ended', { fileName: path.basename(this.filePath) });
+        void this.stop();
+        return;
+      }
+    }
+
+    const frame = this._frames[this._index];
+    const nextOffsetMs = Math.max(0, (frame.timestampMs - this._baseOriginMs) / this.speed);
+    const delayMs = Math.max(0, Math.min(250, this._wallStartMs + nextOffsetMs - Date.now()));
+
+    this._timer = setTimeout(() => {
+      if (!this._running) return;
+      const relMs = frame.timestampMs - this._baseOriginMs;
+      this.emit('frame', {
+        ...frame,
+        timestampMs: this._wallStartMs + relMs,
+        replayProgress: (this._index + 1) / this._frames.length,
+        replayIndex: this._index + 1,
+        replayTotal: this._frames.length,
+      });
+      this._index += 1;
+      this._scheduleNext();
+    }, delayMs);
+  }
+
+  async stop() {
+    if (this._timer) {
+      clearTimeout(this._timer);
+      this._timer = null;
+    }
+    this._running = false;
+    this.emit('status', {
+      source: 'replay',
+      status: 1,
+      statusName: 'kIdle',
+      cameraActive: false,
+      metricsMode: 'replay',
+    });
+  }
+}

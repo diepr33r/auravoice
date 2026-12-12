@@ -1,0 +1,223 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  LEFT_EYE_INDICES,
+  RIGHT_EYE_INDICES,
+  computeEyeOpenness,
+} from '../src/detectors/eyeOpenness.js';
+import {
+  DEFAULT_LONG_BLINK_CONFIG,
+  LongBlinkDetector,
+} from '../src/detectors/longBlink.js';
+import { loadRecordingFrames } from '../src/signals/replayer.js';
+import { LocalStore } from '../src/storage/localStore.js';
+
+function makeSyntheticLandmarks(eyeGap) {
+  const pts = Array.from({ length: 478 }, () => ({ x: 0, y: 0 }));
+
+  const setEye = (idx, cx, cy) => {
+    // [outer, upper1, upper2, inner, lower2, lower1]
+    pts[idx[0]] = { x: cx - 10, y: cy };
+    pts[idx[3]] = { x: cx + 10, y: cy };
+    pts[idx[1]] = { x: cx - 3, y: cy - eyeGap / 2 };
+    pts[idx[5]] = { x: cx - 3, y: cy + eyeGap / 2 };
+    pts[idx[2]] = { x: cx + 3, y: cy - eyeGap / 2 };
+    pts[idx[4]] = { x: cx + 3, y: cy + eyeGap / 2 };
+  };
+
+  setEye(LEFT_EYE_INDICES, 100, 100);
+  setEye(RIGHT_EYE_INDICES, 200, 100);
+  return pts;
+}
+
+function feedSequence(detector, segments, stepMs = 33) {
+  let t = 1000;
+  const events = [];
+  const snapshots = [];
+
+  for (const { ear, durationMs } of segments) {
+    const steps = Math.max(1, Math.round(durationMs / stepMs));
+    for (let i = 0; i < steps; i += 1) {
+      const snap = detector.update(ear, t);
+      snapshots.push(snap);
+      if (snap.event) events.push(snap.event);
+      t += stepMs;
+    }
+  }
+  return { events, snapshots };
+}
+
+test('computeEyeOpenness computes accurate EAR and handles invalid inputs', () => {
+  const open = computeEyeOpenness(makeSyntheticLandmarks(5)); // 5 / 20 = 0.25
+  assert.equal(open.valid, true);
+  assert.ok(Math.abs(open.ear - 0.25) < 1e-6);
+
+  const closed = computeEyeOpenness(makeSyntheticLandmarks(1)); // 1 / 20 = 0.05
+  assert.equal(closed.valid, true);
+  assert.ok(Math.abs(closed.ear - 0.05) < 1e-6);
+
+  const shortArr = computeEyeOpenness([{ x: 0, y: 0 }]);
+  assert.equal(shortArr.valid, false);
+  assert.equal(shortArr.ear, null);
+});
+
+test('LongBlinkDetector triggers select on deliberate >= 600ms blink and ignores natural short blinks', () => {
+  const det = new LongBlinkDetector();
+  const { events } = feedSequence(det, [
+    { ear: 0.24, durationMs: 300 },
+    { ear: 0.05, durationMs: 180 }, // natural blink -> short_blink
+    { ear: 0.24, durationMs: 600 },
+    { ear: 0.05, durationMs: 420 }, // slower blink still < 600ms -> short_blink
+    { ear: 0.24, durationMs: 600 },
+    { ear: 0.045, durationMs: 750 }, // deliberate long blink -> select
+    { ear: 0.24, durationMs: 400 },
+  ]);
+
+  const selects = events.filter((e) => e.type === 'select');
+  const shorts = events.filter((e) => e.type === 'short_blink');
+  assert.equal(selects.length, 1);
+  assert.equal(shorts.length, 2);
+  assert.ok(selects[0].durationMs >= 600);
+  assert.ok(selects[0].minEar <= 0.05);
+});
+
+test('LongBlinkDetector enforces hysteresis band between closeThreshold and openThreshold', () => {
+  const det = new LongBlinkDetector({
+    closeThreshold: 0.110,
+    openThreshold: 0.140,
+    minSelectMs: 600,
+  });
+
+  // Dipping into hysteresis band (0.125) from open state MUST NOT start closure
+  const res1 = feedSequence(det, [
+    { ear: 0.22, durationMs: 200 },
+    { ear: 0.125, durationMs: 900 },
+    { ear: 0.22, durationMs: 200 },
+  ]);
+  assert.equal(res1.events.length, 0);
+
+  // Once closed (<= 0.110), noise rising to 0.130 (< 0.140) MUST NOT break closure
+  det.reset();
+  const res2 = feedSequence(det, [
+    { ear: 0.22, durationMs: 200 },
+    { ear: 0.06, durationMs: 350 },
+    { ear: 0.13, durationMs: 350 }, // stays closed due to hysteresis!
+    { ear: 0.22, durationMs: 200 },
+  ]);
+  const selects = res2.events.filter((e) => e.type === 'select');
+  assert.equal(selects.length, 1);
+  assert.ok(selects[0].durationMs >= 600);
+});
+
+test('LongBlinkDetector enforces cooldown after selection', () => {
+  const det = new LongBlinkDetector({
+    minSelectMs: 600,
+    cooldownMs: 500,
+  });
+
+  const { events } = feedSequence(det, [
+    { ear: 0.24, durationMs: 200 },
+    { ear: 0.05, durationMs: 700 }, // triggers select #1
+    { ear: 0.24, durationMs: 120 }, // still inside 500ms cooldown
+    { ear: 0.05, durationMs: 200 }, // ignored during cooldown
+    { ear: 0.24, durationMs: 500 }, // cooldown expired
+    { ear: 0.05, durationMs: 700 }, // triggers select #2
+    { ear: 0.24, durationMs: 200 },
+  ]);
+
+  const selects = events.filter((e) => e.type === 'select');
+  assert.equal(selects.length, 2);
+});
+
+test('LongBlinkDetector emits 0..1 selectProgress and fires pause_toggle at 3000ms without accidental select', () => {
+  const det = new LongBlinkDetector();
+  const { events, snapshots } = feedSequence(det, [
+    { ear: 0.24, durationMs: 200 },
+    { ear: 0.04, durationMs: 3300 }, // continuous 3.3s hold
+    { ear: 0.24, durationMs: 300 },  // reopen after pause_toggle
+  ]);
+
+  const pauseEvents = events.filter((e) => e.type === 'pause_toggle');
+  const selectEvents = events.filter((e) => e.type === 'select');
+
+  assert.equal(pauseEvents.length, 1, 'Expected exactly one pause_toggle event');
+  assert.equal(selectEvents.length, 0, 'Opening eyes after 3s pause hold MUST NOT fire select');
+
+  const sawChargingSelect = snapshots.some((s) => s.stage === 'charging_select' && s.selectProgress > 0 && s.selectProgress < 1);
+  const sawReadySelect = snapshots.some((s) => s.stage === 'ready_select' && s.selectProgress === 1);
+  const sawChargingPause = snapshots.some((s) => s.stage === 'charging_pause' && s.pauseProgress > 0);
+  assert.equal(sawChargingSelect, true);
+  assert.equal(sawReadySelect, true);
+  assert.equal(sawChargingPause, true);
+});
+
+test('LongBlinkDetector resets safely on large camera timestamp gap', () => {
+  const det = new LongBlinkDetector({ maxSampleGapMs: 500 });
+  det.update(0.24, 1000);
+  det.update(0.05, 1033);
+  det.update(0.05, 1100);
+  // Camera stalls for 1500ms then recovers with open eyes -> must NOT fire select!
+  const snap = det.update(0.24, 2600);
+  assert.equal(snap.event, null);
+  assert.equal(snap.closed, false);
+});
+
+test('LocalStore persists settings/events locally and deleteAllData wipes everything', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auravoice-store-'));
+  try {
+    const store = new LocalStore(tmpDir);
+    store.saveSettings({ scanIntervalMs: 2200, voiceName: 'Microsoft Zira' });
+    store.appendEvent({ type: 'phrase_spoken', text: 'Yes.', emoji: '✅' });
+    store.appendEvent({ type: 'phrase_spoken', text: 'Thank you.', emoji: '🙏' });
+
+    const loaded = store.loadSettings();
+    assert.equal(loaded.scanIntervalMs, 2200);
+    assert.equal(store.getRecentPhrases(3).length, 2);
+    assert.equal(store.getStats().eventCount, 2);
+
+    store.deleteAllData();
+    assert.equal(fs.existsSync(tmpDir), false);
+    assert.equal(store.getRecentPhrases(3).length, 0);
+    assert.equal(store.loadSettings().scanIntervalMs, 1800);
+  } finally {
+    if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Regression on real Phase 0 recordings (if present locally): >= 18/20 TP and <= 1 FP in 5m', async (t) => {
+  const recDir = path.resolve('spike', 'recordings');
+  if (!fs.existsSync(recDir)) {
+    t.skip('No local spike/recordings directory in this environment');
+    return;
+  }
+
+  const files = fs.readdirSync(recDir);
+  const longBlinkFile = files.find((f) => f.includes('long-blink-20') && f.endsWith('.jsonl'));
+  const naturalFile = files.find((f) => f.includes('natural-5m') && f.endsWith('.jsonl'));
+
+  if (!longBlinkFile || !naturalFile) {
+    t.skip('Phase 0 long-blink-20 or natural-5m recording not found locally');
+    return;
+  }
+
+  const tpFrames = await loadRecordingFrames(path.join(recDir, longBlinkFile));
+  const tpDet = new LongBlinkDetector(DEFAULT_LONG_BLINK_CONFIG);
+  let tpCount = 0;
+  for (const f of tpFrames) {
+    const res = tpDet.update(f.ear, f.timestampMs);
+    if (res.event?.type === 'select') tpCount += 1;
+  }
+  assert.ok(tpCount >= 18, `Expected >= 18 long blinks on real recording, got ${tpCount}`);
+
+  const fpFrames = await loadRecordingFrames(path.join(recDir, naturalFile));
+  const fpDet = new LongBlinkDetector(DEFAULT_LONG_BLINK_CONFIG);
+  let fpCount = 0;
+  for (const f of fpFrames) {
+    const res = fpDet.update(f.ear, f.timestampMs);
+    if (res.event?.type === 'select') fpCount += 1;
+  }
+  assert.ok(fpCount <= 1, `Expected <= 1 false positive in 5m natural recording, got ${fpCount}`);
+});
