@@ -4,13 +4,15 @@
   "private": true,
   "description": "Hands-free communication aid with fatigue-aware Comfort Pace powered by Presage SmartSpectra SDK",
   "type": "module",
-  "main": "src/main/index.cjs",
+  "main": "src/main/index.js",
   "scripts": {
+    "start": "electron src/main/index.js",
+    "start:mock": "electron src/main/index.js --mock",
     "spike:signals": "node spike/log-signals.mjs",
     "spike:ear": "node spike/analyze-ear.mjs",
     "spike:expressions": "node spike/test-expressions.mjs",
     "spike:tts": "electron spike/tts-electron.cjs",
-    "test": "node --test"
+    "test": "node --test tests/*.test.js"
   },
   "keywords": [
     "accessibility",

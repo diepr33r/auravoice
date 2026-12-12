@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>AuraVoice — Hands-Free Communication Aid</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- =========================================================
+       SCREEN 1: F1 CAMERA CONSENT & DATA HANDLING (SHOWN FIRST)
+       Camera is NEVER opened until explicit consent is given.
+       ========================================================= -->
+  <main id="consentScreen" class="consent-screen" aria-label="Camera Consent and Privacy">
+    <div class="consent-card">
+      <div class="consent-header">
+        <div class="brand-badge">AuraVoice · Hands-Free Communication Aid</div>
+        <h1>Camera Consent &amp; Data Handling</h1>
+        <p class="consent-lead">
+          AuraVoice uses your webcam to turn deliberate long blinks into spoken words.
+          <strong>Your camera stays completely OFF until you explicitly agree below.</strong>
+        </p>
+      </div>
+
+      <section class="privacy-grid" aria-label="Data handling disclosures">
+        <div class="privacy-item">
+          <div class="privacy-icon">👁️</div>
+          <div>
+            <h2>Signals Read</h2>
+            <p>Reads 478 facial landmarks to measure eye openness (long-blink selection) and facial expressions. Optional breathing &amp; pulse signals can be enabled in Full Vitals mode.</p>
+          </div>
+        </div>
+        <div class="privacy-item">
+          <div class="privacy-icon">🔒</div>
+          <div>
+            <h2>Local Processing — Zero Video Saved</h2>
+            <p>Video frames are processed strictly in RAM on this computer. <strong>No photos, video clips, or raw camera frames are ever saved or shared.</strong></p>
+          </div>
+        </div>
+        <div class="privacy-item">
+          <div class="privacy-icon">🛡️</div>
+          <div>
+            <h2>SDK Telemetry Disabled</h2>
+            <p>Presage SmartSpectra SDK telemetry is explicitly turned off (<code>enableTelemetry: false</code>). Network access is used only for TLS API-key authentication — no third-party cloud AI.</p>
+          </div>
+        </div>
+        <div class="privacy-item">
+          <div class="privacy-icon">⏸️</div>
+          <div>
+            <h2>Pause &amp; Delete Anytime</h2>
+            <p>Hold eyes closed for <strong>3 seconds</strong> or press <code>Space</code> / <code>Ctrl+Shift+P</code> to pause or resume. Use <strong>Delete All Data</strong> anytime to erase all local logs and settings.</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="consent-options-row">
+        <label class="mode-select-label" for="consentMetricsMode">
+          Live Posture Mode:
+          <select id="consentMetricsMode">
+            <option value="face" selected>Relaxed Posture — Face Only (works sitting or reclining)</option>
+            <option value="all">Full Vitals — Face + Breathing + Cardio (requires chest in view)</option>
+          </select>
+        </label>
+        <span id="apiKeyStatusBadge" class="status-chip">Checking API key...</span>
+      </div>
+
+      <div class="consent-actions">
+        <button id="agreeLiveBtn" class="btn btn-primary btn-xl">
+          <span>I Agree — Start Live Camera</span>
+          <kbd>Enter</kbd>
+        </button>
+        <button id="agreeMockBtn" class="btn btn-secondary btn-xl">
+          <span>I Agree — Start Mock Mode (No Camera)</span>
+          <kbd>M</kbd>
+        </button>
+      </div>
+
+      <div class="consent-secondary-row">
+        <div class="replay-picker">
+          <label for="replayFileSelect">Or replay a recorded numeric session:</label>
+          <div class="replay-picker-controls">
+            <select id="replayFileSelect">
+              <option value="">No JSONL recordings found</option>
+            </select>
+            <button id="agreeReplayBtn" class="btn btn-outline">
+              <span>Replay Session</span>
+              <kbd>R</kbd>
+            </button>
+          </div>
+        </div>
+
+        <div class="blink-consent-box">
+          <button id="armBlinkConsentBtn" class="btn btn-outline">
+            Caregiver: Enable Camera for Blink-to-Confirm
+          </button>
+          <p id="blinkConsentHint" class="micro-note">
+            Optional 2-step flow: caregiver clicks once to arm camera so the user can confirm with a 0.6s long blink.
+          </p>
+        </div>
+      </div>
+
+      <div id="consentError" class="alert-banner hidden" role="alert"></div>
+
+      <footer class="consent-footer">
+        <span>AuraVoice is an everyday communication aid — not a medical or diagnostic device.</span>
+        <span id="sdkVersionBadge">SmartSpectra SDK</span>
+      </footer>
+    </div>
+  </main>
+
+  <!-- =========================================================
+       SCREEN 2: MAIN AURAVOICE WORKSPACE (F3, F4, F6)
+       ========================================================= -->
+  <div id="appWorkspace" class="workspace hidden">
+    <!-- TOP PRIVACY & CAMERA STATUS BAR -->
+    <header class="top-bar">
+      <div class="top-left">
+        <div id="cameraLedBadge" class="camera-led off" role="status" aria-live="polite">
+          <span class="led-dot"></span>
+          <span id="cameraLedText">CAMERA OFF</span>
+        </div>
+        <div class="signal-pill" title="Live Eye Aspect Ratio and SDK validation status">
+          <span>EAR: <strong id="earValue">--</strong></span>
+          <span class="divider">|</span>
+          <span id="validationText">Waiting</span>
+        </div>
+      </div>
+
+      <div class="top-controls">
+        <label class="voice-picker" for="voiceSelect">
+          <span>Voice:</span>
+          <select id="voiceSelect" aria-label="Speech voice"></select>
+        </label>
+        <button id="pauseBtn" class="btn btn-warning" title="Space or Ctrl+Shift+P">
+          ⏸ Pause <kbd>Space</kbd>
+        </button>
+        <button id="recordBtn" class="btn btn-outline" title="Record numeric EAR signals only (no video)">
+          ⏺ Record Signals
+        </button>
+        <button id="stopCameraBtn" class="btn btn-outline" title="Turn off camera and return to Consent screen">
+          ⏹ Stop / Modes
+        </button>
+        <button id="deleteDataBtn" class="btn btn-danger" title="Permanently delete all local logs and settings">
+          🗑 Delete All Data
+        </button>
+      </div>
+    </header>
+
+    <!-- LISTENER BANNER (F4: HUGE TEXT FOR CAREGIVER / NOISY ROOMS + RECENT 3 PHRASES) -->
+    <section class="listener-banner" aria-label="Spoken phrase banner">
+      <div class="listener-main">
+        <div class="listener-label">SPOKEN PHRASE</div>
+        <div id="listenerText" class="listener-text" aria-live="assertive">
+          Hold eyes closed for 0.6s on any highlighted tile to speak
+        </div>
+      </div>
+      <div class="listener-side">
+        <button id="speakAgainBtn" class="btn btn-primary" disabled>🔊 Speak Again</button>
+        <div class="recent-wrap">
+          <span class="recent-title">Recent:</span>
+          <div id="recentPhrases" class="recent-chips">
+            <span class="recent-empty">None yet</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MULTI-CONTEXT BOARD TABS + HANDS-FREE BOARD SWITCHER -->
+    <section class="board-bar" aria-label="Context phrase boards">
+      <div id="boardTabs" class="board-tabs" role="tablist"></div>
+      <div class="board-bar-right">
+        <button id="handsFreeNextBoardBtn" class="scannable-switch-btn" data-scan-slot="next-board">
+          <span class="switch-label">🔄 Next Board</span>
+          <svg class="mini-ring" viewBox="0 0 36 36" aria-hidden="true">
+            <circle class="ring-track" cx="18" cy="18" r="15"></circle>
+            <circle class="ring-fill" cx="18" cy="18" r="15"></circle>
+          </svg>
+        </button>
+        <label class="toggle-chip" title="Include Next Board button in hands-free auto-scan">
+          <input type="checkbox" id="scanBoardSwitchToggle" checked />
+          <span>Hands-free board switch</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- PAUSE / HOLD STATUS STRIP -->
+    <div id="holdBanner" class="hold-banner hidden" role="status" aria-live="polite">
+      <span id="holdBannerText">Holding blink...</span>
+      <div class="hold-progress-track">
+        <div id="holdProgressFill" class="hold-progress-fill"></div>
+      </div>
+    </div>
+
+    <div id="pausedBanner" class="paused-banner hidden" role="alert">
+      <span>⏸ SCANNING PAUSED — Hold eyes closed for <strong>3 seconds</strong> or press <kbd>Space</kbd> to resume.</span>
+      <button id="resumeNowBtn" class="btn btn-primary">▶ Resume Now</button>
+    </div>
+
+    <!-- F3: 3x3 AUTO-SCANNING PHRASE GRID -->
+    <main id="phraseGrid" class="phrase-grid" aria-label="Auto-scanning phrase board"></main>
+
+    <!-- MOCK / REPLAY INTERACTIVE CONTROLS -->
+    <section id="simBar" class="sim-bar hidden" aria-label="Mock and Replay controls">
+      <div class="sim-bar-left">
+        <span id="simModeBadge" class="sim-badge">MOCK MODE</span>
+        <span id="simHintText" class="sim-hint">
+          Hold <kbd>B</kbd> (or button) to simulate eye closure · <kbd>N</kbd> natural blink (ignored) · <kbd>L</kbd> long blink (select) · <kbd>P</kbd> 3s pause hold
+        </span>
+      </div>
+      <div id="mockButtons" class="sim-actions">
+        <button id="mockHoldBtn" class="btn btn-primary">👁 Hold Blink (<kbd>B</kbd>)</button>
+        <button id="mockShortBtn" class="btn btn-outline">Natural Blink 180ms (<kbd>N</kbd>)</button>
+        <button id="mockLongBtn" class="btn btn-secondary">Long Blink 800ms (<kbd>L</kbd>)</button>
+        <button id="mockPauseBtn" class="btn btn-warning">3s Pause Hold (<kbd>P</kbd>)</button>
+      </div>
+      <div id="replayProgressWrap" class="replay-progress-wrap hidden">
+        <span id="replayProgressText">Replay: 0%</span>
+        <div class="replay-bar-track"><div id="replayBarFill" class="replay-bar-fill"></div></div>
+      </div>
+    </section>
+
+    <!-- COMPACT SETTINGS & TRANSPARENCY FOOTER -->
+    <footer class="bottom-bar">
+      <div class="tuning-controls">
+        <label>
+          Scan Speed: <strong id="scanSpeedVal">1.8s</strong>
+          <input id="scanSpeedSlider" type="range" min="1200" max="3000" step="100" value="1800" />
+        </label>
+        <label>
+          Long-Blink Threshold: <strong id="blinkMsVal">0.6s</strong>
+          <input id="blinkMsSlider" type="range" min="400" max="1200" step="50" value="600" />
+        </label>
+        <label class="toggle-chip">
+          <input type="checkbox" id="soundCuesToggle" checked />
+          <span>Audio Cues</span>
+        </label>
+      </div>
+      <div class="privacy-footnote">
+        <span id="storageStatsText">Local log: 0 events · 0 video frames stored · Telemetry OFF</span>
+      </div>
+    </footer>
+
+    <!-- TOAST FEEDBACK -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

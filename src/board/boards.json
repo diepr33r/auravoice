@@ -1,0 +1,55 @@
+{
+  "boards": [
+    {
+      "id": "essentials",
+      "name": "Essentials",
+      "emoji": "🏠",
+      "description": "Core everyday needs and urgent calls",
+      "tiles": [
+        { "id": "yes", "label": "Yes", "speakText": "Yes.", "emoji": "✅", "action": "speak" },
+        { "id": "no", "label": "No", "speakText": "No.", "emoji": "❌", "action": "speak" },
+        { "id": "wait", "label": "Wait", "speakText": "Please wait a moment.", "emoji": "✋", "action": "speak" },
+        { "id": "thirsty", "label": "I'm thirsty", "speakText": "I am thirsty. Could I have some water?", "emoji": "💧", "action": "speak" },
+        { "id": "call", "label": "Call someone", "speakText": "I need help! Please come here.", "emoji": "🔔", "action": "alert" },
+        { "id": "pain", "label": "I'm in pain", "speakText": "I am in pain. Please help me.", "emoji": "😣", "action": "speak" },
+        { "id": "thanks", "label": "Thank you", "speakText": "Thank you very much.", "emoji": "🙏", "action": "speak" },
+        { "id": "spell", "label": "Spell", "speakText": "", "emoji": "🔤", "action": "spell" },
+        { "id": "back", "label": "Back / Undo", "speakText": "Undo.", "emoji": "↩️", "action": "undo" }
+      ]
+    },
+    {
+      "id": "social",
+      "name": "Social & Chat",
+      "emoji": "💬",
+      "description": "Everyday conversation with family and friends",
+      "tiles": [
+        { "id": "hello", "label": "Hello!", "speakText": "Hello! Good to see you.", "emoji": "👋", "action": "speak" },
+        { "id": "thank_you_s", "label": "Thank you", "speakText": "Thank you so much!", "emoji": "🙏", "action": "speak" },
+        { "id": "funny", "label": "That's funny", "speakText": "Haha, that is really funny!", "emoji": "😄", "action": "speak" },
+        { "id": "tell_more", "label": "Tell me more", "speakText": "Tell me more about that.", "emoji": "💬", "action": "speak" },
+        { "id": "agree_s", "label": "I agree", "speakText": "I agree with you.", "emoji": "👍", "action": "speak" },
+        { "id": "think", "label": "Let me think", "speakText": "Let me think about that for a second.", "emoji": "🤔", "action": "speak" },
+        { "id": "happy_see", "label": "Glad you're here", "speakText": "I am really glad you are here.", "emoji": "😊", "action": "speak" },
+        { "id": "goodbye", "label": "See you soon", "speakText": "Goodbye, see you soon!", "emoji": "🌟", "action": "speak" },
+        { "id": "back_s", "label": "Back / Undo", "speakText": "Undo.", "emoji": "↩️", "action": "undo" }
+      ]
+    },
+    {
+      "id": "meeting",
+      "name": "Online Meeting",
+      "emoji": "💻",
+      "description": "Quick responses for calls, classes, and work",
+      "tiles": [
+        { "id": "moment", "label": "Give me a moment", "speakText": "Give me a moment please.", "emoji": "⏳", "action": "speak" },
+        { "id": "agree_m", "label": "I agree", "speakText": "I agree with that point.", "emoji": "👍", "action": "speak" },
+        { "id": "repeat", "label": "Please repeat", "speakText": "Could you please repeat that?", "emoji": "🔁", "action": "speak" },
+        { "id": "next_slide", "label": "Next slide", "speakText": "Next slide, please.", "emoji": "➡️", "action": "speak" },
+        { "id": "question", "label": "I have a question", "speakText": "I have a quick question.", "emoji": "❓", "action": "speak" },
+        { "id": "sounds_good", "label": "Sounds good", "speakText": "That sounds good to me.", "emoji": "✅", "action": "speak" },
+        { "id": "let_type", "label": "Let me type", "speakText": "Give me a moment, let me type my response.", "emoji": "⌨️", "action": "speak" },
+        { "id": "pause_req", "label": "Quick break", "speakText": "Could we take a short break?", "emoji": "⏸️", "action": "speak" },
+        { "id": "back_m", "label": "Back / Undo", "speakText": "Undo.", "emoji": "↩️", "action": "undo" }
+      ]
+    }
+  ]
+}
