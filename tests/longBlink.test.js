@@ -13,7 +13,7 @@ import {
   LongBlinkDetector,
 } from '../src/detectors/longBlink.js';
 import { loadRecordingFrames } from '../src/signals/replayer.js';
-import { LocalStore } from '../src/storage/localStore.js';
+import { DEFAULT_SETTINGS, LocalStore } from '../src/storage/localStore.js';
 
 function makeSyntheticLandmarks(eyeGap) {
   const pts = Array.from({ length: 478 }, () => ({ x: 0, y: 0 }));
@@ -181,7 +181,7 @@ test('LocalStore persists settings/events locally and deleteAllData wipes everyt
     store.deleteAllData();
     assert.equal(fs.existsSync(tmpDir), false);
     assert.equal(store.getRecentPhrases(3).length, 0);
-    assert.equal(store.loadSettings().scanIntervalMs, 1800);
+    assert.equal(store.loadSettings().scanIntervalMs, DEFAULT_SETTINGS.scanIntervalMs);
   } finally {
     if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
   }

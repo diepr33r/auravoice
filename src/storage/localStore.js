@@ -3,18 +3,22 @@ import path from 'node:path';
 import { DEFAULT_LONG_BLINK_CONFIG } from '../detectors/longBlink.js';
 
 export const DEFAULT_SETTINGS = Object.freeze({
-  scanIntervalMs: 1800,
+  scanIntervalMs: 1600,
   voiceName: 'Microsoft Zira',
   speechRate: 1.0,
   speechPitch: 1.0,
   metricsMode: 'face',
+  paceMode: 'comfort',   // 'comfort' | 'fixed'
+  toneOverride: 'auto',  // 'auto' | 'warm' | 'curious' | 'calm'
+  bioHudVisible: true,
   activeBoardId: 'essentials',
   soundCuesEnabled: true,
   detector: { ...DEFAULT_LONG_BLINK_CONFIG },
+  baseline: null,
 });
 
 /**
- * Local-only JSON storage for AuraVoice settings and communication event logs.
+ * Local-only JSON storage for AuraVoice settings, personal F2 baselines, and event logs.
  * Privacy guarantee: NEVER stores video frames, photos, or cloud-synced personal data.
  */
 export class LocalStore {
@@ -45,6 +49,7 @@ export class LocalStore {
           ...DEFAULT_SETTINGS.detector,
           ...(raw.detector || {}),
         },
+        baseline: raw.baseline || null,
       };
     } catch {
       return {
@@ -64,6 +69,7 @@ export class LocalStore {
         ...current.detector,
         ...(patch.detector || {}),
       },
+      baseline: patch.baseline !== undefined ? patch.baseline : current.baseline,
     };
     fs.writeFileSync(this.settingsPath, `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
     return merged;
@@ -92,6 +98,7 @@ export class LocalStore {
           recent.push({
             text: rec.text,
             emoji: rec.emoji || '💬',
+            tone: rec.tone || 'calm',
             boardId: rec.boardId || 'essentials',
             timestampIso: rec.timestampIso,
           });
@@ -131,7 +138,7 @@ export class LocalStore {
   }
 
   /**
-   * Permanently delete all locally saved logs, settings, and numeric recordings.
+   * Permanently delete all locally saved logs, settings, calibration baselines, and numeric recordings.
    */
   deleteAllData() {
     if (fs.existsSync(this.baseDir)) {

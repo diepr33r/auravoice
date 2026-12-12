@@ -1,0 +1,267 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ComfortPaceEngine } from '../src/pace/comfortPace.js';
+import { CalibrationSession } from '../src/pace/calibration.js';
+import { ReadinessTracker, SIGNAL_STATUS } from '../src/detectors/readinessTracker.js';
+import { BlinkStatsTracker } from '../src/detectors/blinkStats.js';
+import { BreathingIrregularityDetector } from '../src/detectors/breathingIrregularity.js';
+
+test('ReadinessTracker enforces FACE_ONLY_MODE vs WARMING_UP vs READY vs NO_FACE', () => {
+  const tracker = new ReadinessTracker({ metricsMode: 'face', fastStaleMs: 3000 });
+  tracker.updateValidation({ ok: true, codeName: 'kOk', timestampMs: 1000 });
+
+  const s1 = tracker.updateFrame({
+    timestampMs: 1000,
+    ear: 0.23,
+    landmarksStable: true,
+    expressions: { stable: true, scores: { NEUTRAL: 80 } },
+    breathingRate: { value: 16, stable: true, confidence: 60 },
+  });
+
+  assert.equal(s1.ear.status, SIGNAL_STATUS.READY);
+  assert.equal(s1.expressions.status, SIGNAL_STATUS.READY);
+  assert.equal(s1.breathing.status, SIGNAL_STATUS.FACE_ONLY_MODE);
+  assert.equal(s1.pulse.status, SIGNAL_STATUS.FACE_ONLY_MODE);
+  assert.equal(s1.hrv.status, SIGNAL_STATUS.FACE_ONLY_MODE);
+
+  // Switch to Full Vitals mode: unstable vitals remain WARMING_UP and values are null
+  tracker.setMetricsMode('all');
+  const s2 = tracker.updateFrame({
+    timestampMs: 2000,
+    ear: 0.22,
+    landmarksStable: true,
+    breathingRate: { value: 18, stable: false, confidence: 20 },
+    pulseRate: { value: 78, stable: true, confidence: 85 },
+    hrv: { rmssd: 42, stable: false, confidence: 10 },
+  });
+  assert.equal(s2.breathing.status, SIGNAL_STATUS.WARMING_UP);
+  assert.equal(s2.breathing.rate, null);
+  assert.equal(s2.pulse.status, SIGNAL_STATUS.READY);
+  assert.equal(s2.pulse.value, 78);
+  assert.equal(s2.hrv.status, SIGNAL_STATUS.WARMING_UP);
+  assert.equal(s2.hrv.rmssd, null);
+
+  // Face disappears -> NO_FACE
+  tracker.updateValidation({ ok: false, codeName: 'kNoFaceFound', timestampMs: 6000 });
+  const s3 = tracker.getSnapshot(6000);
+  assert.equal(s3.ear.status, SIGNAL_STATUS.NO_FACE);
+});
+
+test('ComfortPaceEngine strictly excludes non-ready signals and keeps outputs steady at baseline', () => {
+  const pace = new ComfortPaceEngine({
+    mode: 'comfort',
+    baseScanIntervalMs: 1600,
+    baseMinSelectMs: 600,
+  });
+
+  const out = pace.evaluate({
+    blinkStats: {
+      rateReady: false,
+      durationReady: false,
+      blinkRatePerMin: null,
+      avgBlinkDurationMs: null,
+      rateDeltaPct: null,
+      durationDeltaPct: null,
+      recentUndoCount: 0,
+    },
+    breathingIrregularity: { ready: false, irregularityScore: 0.99 },
+    readiness: {
+      breathing: { ready: false, rate: 30 },
+      pulse: { ready: false, value: 120 },
+      hrv: { ready: false, rmssd: 5 },
+    },
+  });
+
+  assert.equal(out.scanIntervalMs, 1600);
+  assert.equal(out.minSelectMs, 600);
+  assert.deepEqual(out.activeSignals, []);
+  assert.ok(out.excludedSignals.includes('breathing'));
+  assert.ok(out.excludedSignals.includes('pulse'));
+  assert.ok(out.excludedSignals.includes('hrv'));
+});
+
+test('ComfortPaceEngine smoothly slows scanIntervalMs and raises minSelectMs under eye fatigue with hysteresis', () => {
+  const pace = new ComfortPaceEngine({
+    mode: 'comfort',
+    baseScanIntervalMs: 1600,
+    maxScanIntervalMs: 3000,
+    baseMinSelectMs: 600,
+    maxSelectCeilingMs: 1000,
+    emaAlpha: 0.25,
+    scanHysteresisMs: 80,
+    selectHysteresisMs: 35,
+  });
+
+  const fatiguedInputs = {
+    blinkStats: {
+      rateReady: true,
+      durationReady: true,
+      blinkRatePerMin: 28,
+      avgBlinkDurationMs: 360,
+      rateDeltaPct: 75,
+      durationDeltaPct: 64,
+      recentUndoCount: 1,
+    },
+    readiness: {
+      breathing: { ready: false },
+      pulse: { ready: false },
+      hrv: { ready: false },
+    },
+  };
+
+  // Evaluate repeatedly to verify smooth EMA ramp rather than an instant jump to max
+  const first = pace.evaluate(fatiguedInputs);
+  assert.ok(first.scanIntervalMs < 2400, 'First EMA tick should ramp smoothly, not jump to ceiling');
+
+  let latest = first;
+  for (let i = 0; i < 12; i += 1) {
+    latest = pace.evaluate(fatiguedInputs);
+  }
+
+  assert.ok(latest.scanIntervalMs >= 2200 && latest.scanIntervalMs <= 3000);
+  assert.ok(latest.minSelectMs >= 780 && latest.minSelectMs <= 1000);
+  assert.ok(latest.activeSignals.includes('blink_duration'));
+  assert.ok(latest.activeSignals.includes('blink_rate'));
+  assert.ok(latest.activeSignals.includes('recent_undo'));
+  assert.match(latest.explanation, /Comfort Pace active/);
+  // Verify safe non-medical vocabulary
+  assert.doesNotMatch(latest.explanation.toLowerCase(), /stress|diagnos|patient|medical/);
+
+  // Tiny jitter within hysteresis deadband must NOT oscillate outputs
+  const prevScan = latest.scanIntervalMs;
+  const jittered = pace.evaluate({
+    ...fatiguedInputs,
+    blinkStats: { ...fatiguedInputs.blinkStats, durationDeltaPct: 62, rateDeltaPct: 73 },
+  });
+  assert.equal(jittered.scanIntervalMs, prevScan);
+});
+
+test('ComfortPaceEngine Fixed Pace lock overrides all fatigue signals immediately', () => {
+  const pace = new ComfortPaceEngine({
+    mode: 'comfort',
+    baseScanIntervalMs: 1500,
+    baseMinSelectMs: 600,
+  });
+
+  const highFatigue = {
+    blinkStats: {
+      rateReady: true,
+      durationReady: true,
+      rateDeltaPct: 100,
+      durationDeltaPct: 90,
+      recentUndoCount: 3,
+    },
+  };
+
+  for (let i = 0; i < 8; i += 1) pace.evaluate(highFatigue);
+  assert.ok(pace.evaluate(highFatigue).scanIntervalMs > 2000);
+
+  // Lock to Fixed Pace manually
+  pace.setMode('fixed');
+  const locked = pace.evaluate(highFatigue);
+  assert.equal(locked.mode, 'fixed');
+  assert.equal(locked.scanIntervalMs, 1500);
+  assert.equal(locked.minSelectMs, 600);
+  assert.match(locked.explanation, /Fixed Pace locked manually/);
+});
+
+test('ComfortPaceEngine incorporates READY slow vitals Session Drift without faking missing signals', () => {
+  const pace = new ComfortPaceEngine({
+    mode: 'comfort',
+    baseScanIntervalMs: 1600,
+    baseMinSelectMs: 600,
+  });
+  pace.setSessionStartVitals({ breathingRate: 14, pulseRate: 70, hrvRmssd: 50 });
+
+  const driftingVitals = {
+    blinkStats: {
+      rateReady: true,
+      durationReady: true,
+      rateDeltaPct: 25,
+      durationDeltaPct: 20,
+      recentUndoCount: 0,
+    },
+    readiness: {
+      breathing: { ready: true, rate: 20 },
+      pulse: { ready: true, value: 88 },
+      hrv: { ready: true, rmssd: 28 },
+    },
+  };
+
+  let out;
+  for (let i = 0; i < 12; i += 1) out = pace.evaluate(driftingVitals);
+
+  assert.ok(out.slowDriftScore > 0.3);
+  assert.ok(out.activeSignals.includes('breathing_rate_drift'));
+  assert.ok(out.activeSignals.includes('pulse_drift'));
+  assert.ok(out.activeSignals.includes('hrv_drift'));
+});
+
+test('BlinkStatsTracker & BreathingIrregularityDetector compute valid rolling metrics', () => {
+  const stats = new BlinkStatsTracker({
+    baseline: { baselineBlinkRatePerMin: 15, baselineBlinkDurationMs: 200 },
+    minObservationMs: 10_000,
+  });
+  stats.tick(0);
+  // 5 blinks of 300ms over 15s -> 20/min (+33%), 300ms (+50%)
+  for (let i = 1; i <= 5; i += 1) {
+    stats.recordNaturalBlink(300, i * 3000);
+  }
+  stats.recordUndo(14000);
+
+  const snap = stats.getStats(15_000);
+  assert.equal(snap.rateReady, true);
+  assert.equal(snap.durationReady, true);
+  assert.equal(Math.round(snap.blinkRatePerMin), 20);
+  assert.equal(Math.round(snap.avgBlinkDurationMs), 300);
+  assert.equal(snap.recentUndoCount, 1);
+
+  const br = new BreathingIrregularityDetector({ minSamples: 30, baselineAmplitude: 2.0 });
+  // Unstable samples ignored
+  assert.equal(br.update({ value: 1.0, stable: false }, 1000).ready, false);
+  // Feed 60 stable oscillating samples
+  for (let i = 0; i < 60; i += 1) {
+    br.update({ value: Math.sin(i * 0.25), stable: true }, 1000 + i * 100);
+  }
+  const brMetrics = br.getMetrics(7000);
+  assert.equal(brMetrics.ready, true);
+  assert.ok(brMetrics.amplitude > 1.5);
+});
+
+test('CalibrationSession derives personalized EAR thresholds and falls back safely if Stage 2 lacks closures', () => {
+  const cal = new CalibrationSession({ durationMs: 10_000 });
+  cal.start(10_000, 1000);
+
+  // Stage 1 (0..7.5s): open eyes ~0.24 + 2 natural blinks
+  for (let t = 1000; t < 8500; t += 100) {
+    cal.ingestFrame({ ear: 0.24, sdkBlinking: false }, t);
+  }
+  cal.recordNaturalBlink(210, 3000);
+  cal.recordNaturalBlink(230, 6000);
+
+  // Stage 2 (7.5..10s): firm closures down to 0.045
+  let done = null;
+  for (let t = 8500; t <= 11000; t += 100) {
+    const closed = t >= 9000 && t <= 9800;
+    const step = cal.ingestFrame({ ear: closed ? 0.045 : 0.24, sdkBlinking: closed }, t);
+    if (step.completed) done = step.result;
+  }
+
+  assert.ok(done !== null);
+  assert.equal(done.usedPersonalizedEar, true);
+  assert.ok(done.closeThreshold >= 0.095 && done.closeThreshold <= 0.130);
+  assert.ok(done.openThreshold > done.closeThreshold);
+  assert.equal(done.baselineBlinkDurationMs, 220);
+
+  // Fallback check: if user kept eyes open throughout Stage 2, fall back to 0.110 / 0.140
+  const calFallback = new CalibrationSession({ durationMs: 10_000 });
+  calFallback.start(10_000, 1000);
+  let fb = null;
+  for (let t = 1000; t <= 11000; t += 100) {
+    const step = calFallback.ingestFrame({ ear: 0.23, sdkBlinking: false }, t);
+    if (step.completed) fb = step.result;
+  }
+  assert.equal(fb.usedPersonalizedEar, false);
+  assert.equal(fb.closeThreshold, 0.110);
+  assert.equal(fb.openThreshold, 0.140);
+});
