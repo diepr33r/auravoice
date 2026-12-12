@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AuraVoice — Phase 0 Test B: TTS Voice &amp; Tone Check</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --warm: #f59e0b;
+      --curious: #a78bfa;
+      --calm: #34d399;
+      --danger: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1080px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 1.75rem; }
+    .subtitle { color: var(--muted); margin: 0 0 20px; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1.15rem; }
+    .summary-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      background: #0f172a;
+      border: 1px solid var(--border);
+    }
+    .pill.en { border-color: #38bdf8; color: #7dd3fc; }
+    .pill.vi { border-color: #34d399; color: #6ee7b7; }
+    .filter-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+    }
+    button:hover { border-color: var(--accent); background: #172554; }
+    button:active { transform: scale(0.98); }
+    button.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+    .voice-list {
+      max-height: 440px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0b1220;
+    }
+    .voice-item {
+      padding: 10px 12px;
+      border-bottom: 1px solid #1e293b;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .voice-item:last-child { border-bottom: none; }
+    .voice-item:hover { background: #162238; }
+    .voice-item.selected { background: #1d3557; outline: 2px solid var(--accent); outline-offset: -2px; }
+    .voice-name { font-weight: 600; font-size: 0.95rem; }
+    .voice-meta { font-size: 0.8rem; color: var(--muted); }
+    .badge {
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    .badge.en { background: #0c4a6e; color: #bae6fd; }
+    .badge.vi { background: #064e3b; color: #a7f3d0; }
+    .badge.other { background: #334155; color: #cbd5e1; }
+    label { display: block; font-size: 0.9rem; font-weight: 600; margin-bottom: 6px; color: #cbd5e1; }
+    textarea {
+      width: 100%;
+      min-height: 68px;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0b1220;
+      color: var(--text);
+      font-size: 1rem;
+      font-family: inherit;
+      resize: vertical;
+    }
+    .quick-phrases {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 8px 0 16px;
+    }
+    .quick-phrases button { font-size: 0.8rem; padding: 5px 10px; }
+    .tone-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .tone-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      padding: 12px;
+      text-align: left;
+    }
+    .tone-btn .tone-title { font-size: 1rem; margin-bottom: 4px; }
+    .tone-btn .tone-params { font-size: 0.78rem; color: var(--muted); font-weight: 400; }
+    .tone-btn.warm { border-color: var(--warm); }
+    .tone-btn.curious { border-color: var(--curious); }
+    .tone-btn.calm { border-color: var(--calm); }
+    .tone-btn.speaking { box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.5); }
+    .action-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+    .btn-primary { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+    .btn-primary:hover { background: #7dd3fc; }
+    .btn-danger { border-color: var(--danger); color: #fecaca; }
+    .slider-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    input[type="range"] { width: 100%; }
+    .log-box {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 0.82rem;
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      height: 170px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      color: #cbd5e1;
+    }
+    .selected-banner {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #0b1220;
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>AuraVoice — Phase 0 Test B: TTS Voice &amp; Prosody Check</h1>
+    <p class="subtitle">
+      Verify available Windows <code>speechSynthesis</code> voices (English &amp; Vietnamese) and confirm whether pitch and rate changes are audible and measurable.
+    </p>
+
+    <div class="summary-bar" id="summaryBar">
+      <span class="pill">Loading voices...</span>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>1. Available System Voices</h2>
+        <div class="filter-row">
+          <button class="active" data-filter="all">All</button>
+          <button data-filter="en">English (en-*)</button>
+          <button data-filter="vi">Vietnamese (vi-*)</button>
+          <button id="refreshVoicesBtn" title="Reload voices">Refresh</button>
+        </div>
+        <div class="voice-list" id="voiceList"></div>
+      </div>
+
+      <div class="card">
+        <h2>2. Test 3 Expressive Tones</h2>
+        <div class="selected-banner" id="selectedBanner">
+          Selected voice: <strong>None yet</strong>
+        </div>
+
+        <label for="phraseInput">Test Phrase</label>
+        <textarea id="phraseInput">Thank you for helping me today.</textarea>
+        <div class="quick-phrases">
+          <button data-phrase="Thank you for helping me today.">EN: Thank you</button>
+          <button data-phrase="I am thirsty. Could I have some water?">EN: I'm thirsty</button>
+          <button data-phrase="Cảm ơn bạn đã giúp tôi hôm nay.">VI: Cảm ơn</button>
+          <button data-phrase="Tôi đang khát nước, cho tôi xin chút nước nhé.">VI: Khát nước</button>
+        </div>
+
+        <div class="tone-grid">
+          <button class="tone-btn warm" data-tone="warm">
+            <span class="tone-title">😊 Warm</span>
+            <span class="tone-params">pitch 1.25 · rate 1.05</span>
+          </button>
+          <button class="tone-btn curious" data-tone="curious">
+            <span class="tone-title">❓ Curious</span>
+            <span class="tone-params">pitch 1.45 · rate 1.15</span>
+          </button>
+          <button class="tone-btn calm" data-tone="calm">
+            <span class="tone-title">😐 Calm</span>
+            <span class="tone-params">pitch 0.78 · rate 0.80</span>
+          </button>
+        </div>
+
+        <div class="action-row">
+          <button class="btn-primary" id="playAllBtn">Play All 3 Tones Sequentially</button>
+          <button id="playCustomBtn">Play Custom Sliders</button>
+          <button class="btn-danger" id="stopBtn">Stop</button>
+        </div>
+
+        <div class="slider-row">
+          <div>
+            <label for="pitchSlider">Custom Pitch: <span id="pitchVal">1.00</span></label>
+            <input type="range" id="pitchSlider" min="0.5" max="2.0" step="0.05" value="1.0" />
+          </div>
+          <div>
+            <label for="rateSlider">Custom Rate: <span id="rateVal">1.00</span></label>
+            <input type="range" id="rateSlider" min="0.5" max="1.8" step="0.05" value="1.0" />
+          </div>
+        </div>
+
+        <label>Playback &amp; Timing Log (rate support check)</label>
+        <div class="log-box" id="logBox"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TONES = {
+      warm:    { label: 'Warm',    pitch: 1.25, rate: 1.05 },
+      curious: { label: 'Curious', pitch: 1.45, rate: 1.15 },
+      calm:    { label: 'Calm',    pitch: 0.78, rate: 0.80 },
+    };
+
+    let allVoices = [];
+    let selectedVoiceURI = null;
+    let activeFilter = 'all';
+    let sequenceCancelled = false;
+
+    const summaryBar = document.getElementById('summaryBar');
+    const voiceList = document.getElementById('voiceList');
+    const selectedBanner = document.getElementById('selectedBanner');
+    const phraseInput = document.getElementById('phraseInput');
+    const logBox = document.getElementById('logBox');
+    const pitchSlider = document.getElementById('pitchSlider');
+    const rateSlider = document.getElementById('rateSlider');
+    const pitchVal = document.getElementById('pitchVal');
+    const rateVal = document.getElementById('rateVal');
+
+    function log(msg) {
+      const ts = new Date().toLocaleTimeString();
+      logBox.textContent += `[${ts}] ${msg}\n`;
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    function langCategory(lang) {
+      const lower = (lang || '').toLowerCase();
+      if (lower.startsWith('vi')) return 'vi';
+      if (lower.startsWith('en')) return 'en';
+      return 'other';
+    }
+
+    function getSelectedVoice() {
+      return allVoices.find((v) => v.voiceURI === selectedVoiceURI) || null;
+    }
+
+    function updateSelectedBanner() {
+      const v = getSelectedVoice();
+      if (!v) {
+        selectedBanner.innerHTML = 'Selected voice: <strong>System Default (none selected)</strong>';
+        return;
+      }
+      selectedBanner.innerHTML =
+        `Selected voice: <strong>${v.name}</strong> ` +
+        `<code>${v.lang}</code> (${v.localService ? 'Local' : 'Remote/Cloud'})`;
+    }
+
+    function renderVoices() {
+      const enCount = allVoices.filter((v) => langCategory(v.lang) === 'en').length;
+      const viVoices = allVoices.filter((v) => langCategory(v.lang) === 'vi');
+      const viCount = viVoices.length;
+
+      summaryBar.innerHTML = `
+        <span class="pill">Total voices: ${allVoices.length}</span>
+        <span class="pill en">English: ${enCount}</span>
+        <span class="pill vi">Vietnamese: ${viCount}${viCount ? ' (' + viVoices.map((v) => v.name).join(', ') + ')' : ' (not installed)'}</span>
+      `;
+
+      const filtered = allVoices.filter((v) => {
+        if (activeFilter === 'all') return true;
+        return langCategory(v.lang) === activeFilter;
+      });
+
+      voiceList.innerHTML = '';
+      if (filtered.length === 0) {
+        voiceList.innerHTML = '<div class="voice-item"><span class="voice-meta">No voices match this filter.</span></div>';
+        return;
+      }
+
+      // Sort: Vietnamese & English first for convenience
+      const rank = (v) => (langCategory(v.lang) === 'en' ? 0 : langCategory(v.lang) === 'vi' ? 1 : 2);
+      filtered.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+
+      for (const voice of filtered) {
+        const cat = langCategory(voice.lang);
+        const item = document.createElement('div');
+        item.className = 'voice-item' + (voice.voiceURI === selectedVoiceURI ? ' selected' : '');
+        item.innerHTML = `
+          <div>
+            <div class="voice-name">${voice.name}${voice.default ? ' ★' : ''}</div>
+            <div class="voice-meta">${voice.lang} · ${voice.localService ? 'Local' : 'Cloud'}</div>
+          </div>
+          <span class="badge ${cat}">${cat === 'vi' ? 'VI' : cat === 'en' ? 'EN' : voice.lang}</span>
+        `;
+        item.addEventListener('click', () => {
+          selectedVoiceURI = voice.voiceURI;
+          updateSelectedBanner();
+          renderVoices();
+          log(`Selected voice: ${voice.name} (${voice.lang}, local=${voice.localService})`);
+        });
+        voiceList.appendChild(item);
+      }
+    }
+
+    function loadVoices() {
+      if (!('speechSynthesis' in window)) {
+        summaryBar.innerHTML = '<span class="pill" style="border-color:#f87171;color:#fecaca;">Web Speech API not supported in this runtime</span>';
+        log('ERROR: window.speechSynthesis is unavailable.');
+        return;
+      }
+      allVoices = window.speechSynthesis.getVoices();
+      if (!selectedVoiceURI && allVoices.length > 0) {
+        const preferred =
+          allVoices.find((v) => langCategory(v.lang) === 'en' && v.default) ||
+          allVoices.find((v) => langCategory(v.lang) === 'en') ||
+          allVoices[0];
+        selectedVoiceURI = preferred.voiceURI;
+      }
+      updateSelectedBanner();
+      renderVoices();
+      log(`Loaded ${allVoices.length} voices (EN=${allVoices.filter((v) => langCategory(v.lang) === 'en').length}, VI=${allVoices.filter((v) => langCategory(v.lang) === 'vi').length}).`);
+    }
+
+    function speakOnce({ label, pitch, rate, toneKey = null }) {
+      return new Promise((resolve) => {
+        const text = phraseInput.value.trim();
+        if (!text) {
+          log('Enter a test phrase first.');
+          resolve();
+          return;
+        }
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        const voice = getSelectedVoice();
+        if (voice) {
+          utter.voice = voice;
+          utter.lang = voice.lang;
+        }
+        utter.pitch = pitch;
+        utter.rate = rate;
+
+        const btn = toneKey ? document.querySelector(`.tone-btn[data-tone="${toneKey}"]`) : null;
+        let t0 = 0;
+
+        utter.onstart = () => {
+          t0 = performance.now();
+          if (btn) btn.classList.add('speaking');
+          log(`START [${label}] voice="${voice ? voice.name : 'default'}" pitch=${pitch.toFixed(2)} rate=${rate.toFixed(2)}`);
+        };
+        utter.onend = () => {
+          const ms = t0 ? Math.round(performance.now() - t0) : 0;
+          if (btn) btn.classList.remove('speaking');
+          log(`END   [${label}] duration=${ms}ms`);
+          resolve();
+        };
+        utter.onerror = (ev) => {
+          if (btn) btn.classList.remove('speaking');
+          log(`ERROR [${label}] ${ev.error}`);
+          resolve();
+        };
+
+        window.speechSynthesis.speak(utter);
+      });
+    }
+
+    document.querySelectorAll('.filter-row button[data-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.filter-row button[data-filter]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeFilter = btn.dataset.filter;
+        renderVoices();
+      });
+    });
+
+    document.getElementById('refreshVoicesBtn').addEventListener('click', loadVoices);
+
+    document.querySelectorAll('.quick-phrases button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        phraseInput.value = btn.dataset.phrase;
+      });
+    });
+
+    document.querySelectorAll('.tone-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sequenceCancelled = true;
+        const key = btn.dataset.tone;
+        speakOnce({ ...TONES[key], toneKey: key });
+      });
+    });
+
+    document.getElementById('playAllBtn').addEventListener('click', async () => {
+      sequenceCancelled = false;
+      log('--- Starting 3-tone comparison sequence (Warm -> Curious -> Calm) ---');
+      for (const key of ['warm', 'curious', 'calm']) {
+        if (sequenceCancelled) break;
+        await speakOnce({ ...TONES[key], toneKey: key });
+        if (sequenceCancelled) break;
+        await new Promise((r) => setTimeout(r, 450));
+      }
+      if (!sequenceCancelled) {
+        log('--- Sequence complete. Compare pitch & duration across the 3 tones above. ---');
+      }
+    });
+
+    document.getElementById('playCustomBtn').addEventListener('click', () => {
+      sequenceCancelled = true;
+      speakOnce({
+        label: 'Custom',
+        pitch: Number(pitchSlider.value),
+        rate: Number(rateSlider.value),
+      });
+    });
+
+    document.getElementById('stopBtn').addEventListener('click', () => {
+      sequenceCancelled = true;
+      window.speechSynthesis.cancel();
+      document.querySelectorAll('.tone-btn.speaking').forEach((b) => b.classList.remove('speaking'));
+      log('Stopped speech synthesis.');
+    });
+
+    pitchSlider.addEventListener('input', () => { pitchVal.textContent = Number(pitchSlider.value).toFixed(2); });
+    rateSlider.addEventListener('input', () => { rateVal.textContent = Number(rateSlider.value).toFixed(2); });
+
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+      loadVoices();
+    } else {
+      loadVoices();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+# Secrets & environment
+.env
+.env.local
+.env.*.local
+
+# Dependencies
+node_modules/
+
+# Build & packaging outputs
+dist/
+out/
+build/
+
+# Local runtime logs & spike recordings
+data/
+spike/recordings/
+*.log
+
+# Prompt working file (keep local)
+PROMPT_AuraVoice.md

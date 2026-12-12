@@ -1,0 +1,30 @@
+{
+  "name": "auravoice",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hands-free communication aid with fatigue-aware Comfort Pace powered by Presage SmartSpectra SDK",
+  "type": "module",
+  "main": "src/main/index.cjs",
+  "scripts": {
+    "spike:signals": "node spike/log-signals.mjs",
+    "spike:ear": "node spike/analyze-ear.mjs",
+    "spike:expressions": "node spike/test-expressions.mjs",
+    "spike:tts": "electron spike/tts-electron.cjs",
+    "test": "node --test"
+  },
+  "keywords": [
+    "accessibility",
+    "aac",
+    "smartspectra",
+    "presage",
+    "electron"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@smartspectra/node-sdk": "^3.5.0",
+    "dotenv": "^18.0.10"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  }
+}
