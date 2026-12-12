@@ -40,6 +40,7 @@ function toNum(val) {
 function parseArgs(argv) {
   const opts = {
     label: 'session',
+    metrics: 'all',
     cameraId: null,
     cameraIndex: null,
     durationSec: null,
@@ -53,6 +54,8 @@ function parseArgs(argv) {
       opts.help = true;
     } else if (arg === '--label' && argv[i + 1]) {
       opts.label = argv[++i];
+    } else if (arg === '--metrics' && argv[i + 1]) {
+      opts.metrics = argv[++i];
     } else if (arg === '--camera-id' && argv[i + 1]) {
       opts.cameraId = argv[++i];
     } else if (arg === '--camera-index' && argv[i + 1]) {
@@ -66,6 +69,18 @@ function parseArgs(argv) {
   return opts;
 }
 
+function resolveRequestedMetrics(mode) {
+  switch (mode) {
+    case 'face':
+      return [...faceMetrics];
+    case 'face-cardio':
+      return [...faceMetrics, ...cardioMetrics];
+    case 'all':
+    default:
+      return [...faceMetrics, ...breathingMetrics, ...cardioMetrics];
+  }
+}
+
 function printUsage() {
   console.log(`
 AuraVoice Phase 0 — Live SmartSpectra Signal Logger
@@ -75,6 +90,7 @@ Usage:
 
 Options:
   --label <name>         Session label for JSONL filename (e.g. baseline, long-blink, expressions)
+  --metrics <preset>     Metric bundle: all (default), face-cardio (no chest check), or face
   --duration <seconds>   Automatically stop after N seconds (optional)
   --camera-index <n>     Select camera by 0-based index from availableCameras()
   --camera-id <id>       Select camera by exact opaque ID
@@ -237,8 +253,8 @@ async function main() {
     cameraSelection = CameraSelection.byId(cameras[opts.cameraIndex].id);
   }
 
-  const requestedMetrics = [...faceMetrics, ...breathingMetrics, ...cardioMetrics];
-  console.log(`Requested metric codes: [${requestedMetrics.join(', ')}] (enableTelemetry: false)`);
+  const requestedMetrics = resolveRequestedMetrics(opts.metrics);
+  console.log(`Requested metrics (${opts.metrics}): [${requestedMetrics.join(', ')}] (enableTelemetry: false)`);
 
   let outPath = null;
   let writeStream = null;
@@ -322,6 +338,7 @@ async function main() {
     });
   });
 
+  let retryCount = 0;
   sdk.on('error', (code, message, retryable) => {
     const codeName = ERROR_CODE_NAMES.get(code) || `ERR_${code}`;
     console.error(`[SDK ERROR] ${codeName} (${code}) retryable=${retryable}: ${message}`);
@@ -333,6 +350,19 @@ async function main() {
       message,
       retryable: Boolean(retryable),
     });
+    if (retryable && !shuttingDown && retryCount < 2) {
+      retryCount += 1;
+      console.log(`[RECOVERY] Retryable error — resetting and restarting SDK (attempt ${retryCount}/2)...`);
+      setTimeout(() => {
+        if (shuttingDown) return;
+        try {
+          sdk.reset();
+          sdk.start();
+        } catch (err) {
+          console.error('[RECOVERY] Restart failed:', err.message);
+        }
+      }, 500);
+    }
   });
 
   sdk.on('metrics', (buf, timestampUs) => {
