@@ -1,18 +1,18 @@
 /**
- * Expressive Speech Synthesis (F4) & Web Audio Feedback Helper.
+ * Expressive Speech Synthesis (F4) & Web Audio Feedback / F7 Help Bell.
  *
  * Calibrated from Phase 0 Test B on Windows (Microsoft Zira):
- *   - Widens pitch & rate separation across the 3 expressive tones so listeners
- *     hear a clear emotional contrast:
- *       Calm    😐 : rate 0.80, pitch 0.78  (slow, grounded)
- *       Warm    😊 : rate 1.02, pitch 1.18  (friendly, natural)
- *       Curious ❓ : rate 1.26, pitch 1.55  (lively, upward question inflection)
+ *   - Calm    😐 : rate 0.80, pitch 0.78  (slow, grounded)
+ *   - Warm    😊 : rate 1.02, pitch 1.18  (friendly, natural)
+ *   - Curious ❓ : rate 1.26, pitch 1.55  (lively, upward question inflection)
+ *   - Urgent  🔔 : rate 1.05, pitch 1.15  (clear urgent call for F7 Call Someone)
  */
 
 export const TONE_PROFILES = Object.freeze({
   calm:    { id: 'calm',    label: 'Calm',    emoji: '😐', pitch: 0.78, rate: 0.80 },
   warm:    { id: 'warm',    label: 'Warm',    emoji: '😊', pitch: 1.18, rate: 1.02 },
   curious: { id: 'curious', label: 'Curious', emoji: '❓', pitch: 1.55, rate: 1.26 },
+  urgent:  { id: 'urgent',  label: 'Help Call', emoji: '🔔', pitch: 1.15, rate: 1.05 },
 });
 
 let audioCtx = null;
@@ -42,7 +42,7 @@ function playBeep(freq, durationSec, gainPeak = 0.14, type = 'sine', delaySec = 
   osc.connect(gain);
   gain.connect(ctx.destination);
   osc.start(start);
-  osc.stop(start + durationSec + 0.02);
+  osc.stop(start + durationSec + 0.03);
 }
 
 export function playScanTick() {
@@ -64,17 +64,20 @@ export function playPauseChime(isPaused) {
   }
 }
 
+/**
+ * F7 — Loud, unmistakable 3-burst harmonic call bell synthesized with Web Audio API
+ * (zero external MP3 dependency).
+ */
 export function playHelpBell() {
-  playBeep(880, 0.18, 0.24, 'triangle', 0);
-  playBeep(1174, 0.20, 0.24, 'triangle', 0.18);
-  playBeep(880, 0.18, 0.24, 'triangle', 0.38);
-  playBeep(1174, 0.28, 0.24, 'triangle', 0.56);
+  const bursts = [0, 0.42, 0.84];
+  for (const offset of bursts) {
+    // Rich bell harmonics (fundamental + fifth + high overtone)
+    playBeep(880, 0.34, 0.32, 'triangle', offset);
+    playBeep(1318.5, 0.30, 0.24, 'sine', offset + 0.01);
+    playBeep(1760, 0.22, 0.14, 'sine', offset + 0.02);
+  }
 }
 
-/**
- * Shape utterance punctuation for Curious tone so Windows SAPI voices
- * naturally apply a rising question cadence at the end of the sentence.
- */
 export function formatTextForTone(text, tone) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return '';
@@ -135,7 +138,7 @@ export class SpeechController {
     );
   }
 
-  speak(text, { voiceName = null, tone = 'calm' } = {}) {
+  speak(text, { voiceName = null, tone = 'calm', volume = 1.0 } = {}) {
     if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const profile = TONE_PROFILES[tone] || TONE_PROFILES.calm;
     const spokenText = formatTextForTone(text, profile.id);
@@ -149,6 +152,7 @@ export class SpeechController {
     }
     utter.pitch = profile.pitch;
     utter.rate = profile.rate;
+    utter.volume = Math.min(1, Math.max(0.2, volume));
     window.speechSynthesis.speak(utter);
   }
 

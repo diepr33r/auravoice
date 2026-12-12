@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('auraVoice', {
   stopSession: () => ipcRenderer.invoke('auravoice:stop-session'),
   setPaused: (paused) => ipcRenderer.invoke('auravoice:set-paused', paused),
   updateSettings: (patch) => ipcRenderer.invoke('auravoice:update-settings', patch),
+  switchMetricsMode: (metricsMode) => ipcRenderer.invoke('auravoice:switch-metrics-mode', metricsMode),
   recordEvent: (event) => ipcRenderer.invoke('auravoice:record-event', event),
   deleteAllData: () => ipcRenderer.invoke('auravoice:delete-all-data'),
   toggleRecording: () => ipcRenderer.invoke('auravoice:toggle-recording'),
@@ -23,6 +24,10 @@ contextBridge.exposeInMainWorld('auraVoice', {
   cancelCalibration: () => ipcRenderer.invoke('auravoice:cancel-calibration'),
   setPaceMode: (mode) => ipcRenderer.invoke('auravoice:set-pace-mode', mode),
   setToneOverride: (override) => ipcRenderer.invoke('auravoice:set-tone-override', override),
+
+  // Phase 3: F9 Test Mode Sessions & CSV Export
+  saveTestSession: (session) => ipcRenderer.invoke('auravoice:save-test-session', session),
+  exportTestCsv: (sessions) => ipcRenderer.invoke('auravoice:export-test-csv', sessions),
 
   // Mock Mode interactive controls
   mockSetEyeClosed: (isClosed) => ipcRenderer.invoke('auravoice:mock-eye-closed', isClosed),

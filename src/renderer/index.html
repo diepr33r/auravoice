@@ -110,7 +110,7 @@
   </main>
 
   <!-- =========================================================
-       SCREEN 2: MAIN AURAVOICE WORKSPACE (F2, F3, F4, F5, F6, BIO-HUD)
+       SCREEN 2: MAIN AURAVOICE WORKSPACE (F2..F9 + RIGHT BIO-HUD)
        ========================================================= -->
   <div id="appWorkspace" class="workspace hidden">
     <!-- TOP PRIVACY & CAMERA STATUS BAR -->
@@ -134,52 +134,77 @@
         <button id="calibrateBtn" class="btn btn-outline" title="Run personal 60s baseline calibration (15s in Mock)">
           🎯 Calibrate
         </button>
-        <button id="toggleHudBtn" class="btn btn-outline active-toggle" title="Show or hide Explainable Live Bio-HUD">
+        <button id="testModeBtn" class="btn btn-outline" title="Open F9 Self-Scoring A/B Test Mode & CSV Export">
+          🧪 Test Mode
+        </button>
+        <button id="toggleHudBtn" class="btn btn-outline active-toggle" title="Show or hide Explainable Live Bio-HUD Sidebar">
           📊 Bio-HUD
         </button>
-        <label class="voice-picker" for="voiceSelect">
-          <select id="voiceSelect" aria-label="Speech voice"></select>
-        </label>
+        <button id="settingsBtn" class="btn btn-outline" title="Open Settings, Accessibility Themes & Caregiver Custom Board">
+          ⚙️ Settings
+        </button>
         <button id="pauseBtn" class="btn btn-warning" title="Space or Ctrl+Shift+P">
           ⏸ Pause <kbd>Space</kbd>
-        </button>
-        <button id="recordBtn" class="btn btn-outline" title="Record numeric EAR signals only (no video)">
-          ⏺ Record
         </button>
         <button id="stopCameraBtn" class="btn btn-outline" title="Turn off camera and return to Consent screen">
           ⏹ Modes
         </button>
-        <button id="deleteDataBtn" class="btn btn-danger" title="Permanently delete all local logs and baselines">
-          🗑 Delete All
-        </button>
       </div>
     </header>
 
-    <!-- LISTENER BANNER (F4: HUGE TEXT + EXPRESSIVE TONE BADGE + RECENT 3 PHRASES) -->
-    <section class="listener-banner" aria-label="Spoken phrase banner">
-      <div id="listenerToneBadge" class="listener-tone-badge tone-calm" title="Detected or overridden voice tone">
-        <span id="listenerToneEmoji" class="tone-badge-emoji">😐</span>
-        <span id="listenerToneLabel" class="tone-badge-label">Calm</span>
-      </div>
-      <div class="listener-main">
-        <div class="listener-label">SPOKEN PHRASE · <span id="listenerToneSource">AUTO EXPRESSION</span></div>
-        <div id="listenerText" class="listener-text" aria-live="assertive">
-          Hold eyes closed for 0.6s on any highlighted tile to speak
+    <!-- F7: CALL SOMEONE ALERT BANNER (PROMINENT + CAREGIVER DISMISS) -->
+    <div id="helpAlertBanner" class="help-alert-banner hidden" role="alert">
+      <div class="help-alert-left">
+        <span class="help-bell-icon">🔔</span>
+        <div>
+          <strong>HELP CALL ACTIVE — "I need help!"</strong>
+          <div class="help-alert-sub">Attention requested by user via AuraVoice</div>
         </div>
       </div>
-      <div class="listener-side">
-        <button id="speakAgainBtn" class="btn btn-primary" disabled>🔊 Speak Again</button>
-        <div class="recent-wrap">
-          <span class="recent-title">Recent:</span>
-          <div id="recentPhrases" class="recent-chips">
-            <span class="recent-empty">None yet</span>
+      <div class="help-alert-actions">
+        <button id="ringAgainBtn" class="btn btn-warning">🔔 Ring Again</button>
+        <button id="dismissHelpBtn" class="btn btn-primary">✅ Dismiss / I'm here</button>
+      </div>
+    </div>
+
+    <!-- LISTENER BANNER (REFINED: FULL-WIDTH SPOKEN PHRASE + RECENT SUB-ROW) -->
+    <section class="listener-banner" aria-label="Spoken phrase banner">
+      <div class="listener-top-row">
+        <div id="listenerToneBadge" class="listener-tone-badge tone-calm" title="Detected or overridden voice tone">
+          <span id="listenerToneEmoji" class="tone-badge-emoji">😐</span>
+          <span id="listenerToneLabel" class="tone-badge-label">Calm</span>
+        </div>
+        <div class="listener-main">
+          <div class="listener-label">SPOKEN PHRASE · <span id="listenerToneSource">AUTO EXPRESSION</span></div>
+          <div id="listenerText" class="listener-text" aria-live="assertive">
+            Hold eyes closed for 0.6s on any highlighted tile to speak
           </div>
+        </div>
+        <button id="speakAgainBtn" class="btn btn-primary listener-speak-btn" disabled>🔊 Speak Again</button>
+      </div>
+      <div class="listener-recent-row">
+        <span class="recent-title">Recent:</span>
+        <div id="recentPhrases" class="recent-chips">
+          <span class="recent-empty">None yet</span>
         </div>
       </div>
     </section>
 
+    <!-- F9: ACTIVE TEST MODE TARGET BANNER (VISIBLE ONLY DURING AN ACTIVE TEST RUN) -->
+    <div id="testActiveBanner" class="test-active-banner hidden" role="status" aria-live="polite">
+      <div class="test-target-wrap">
+        <span id="testTrialCounter" class="test-trial-pill">TRIAL 1 / 10</span>
+        <span id="testModeMetaPill" class="test-meta-pill">Comfort Pace · Fresh</span>
+        <span class="test-target-prompt">SELECT TARGET: <strong id="testTargetPhrase">--</strong></span>
+      </div>
+      <div class="test-banner-right">
+        <span id="testLiveAccuracy" class="test-live-stat">Accuracy: --</span>
+        <button id="stopTestRunBtn" class="btn btn-danger btn-sm">⏹ End Test</button>
+      </div>
+    </div>
+
     <!-- MULTI-CONTEXT BOARD TABS + MANUAL TONE OVERRIDE + HANDS-FREE BOARD SWITCHER -->
-    <section class="board-bar" aria-label="Context phrase boards and tone override">
+    <section id="boardBar" class="board-bar" aria-label="Context phrase boards and tone override">
       <div id="boardTabs" class="board-tabs" role="tablist"></div>
 
       <div class="board-bar-right">
@@ -218,45 +243,69 @@
       <button id="resumeNowBtn" class="btn btn-primary">▶ Resume Now</button>
     </div>
 
-    <!-- F3: 3x3 AUTO-SCANNING PHRASE GRID -->
-    <main id="phraseGrid" class="phrase-grid" aria-label="Auto-scanning phrase board"></main>
+    <!-- MAIN SIDE-BY-SIDE BODY: PHRASE GRID / SPELLING BOARD (LEFT) + LIVE BIO-HUD SIDEBAR (RIGHT) -->
+    <div class="workspace-body">
+      <div class="board-stage">
+        <!-- F3: 3x3 AUTO-SCANNING PHRASE GRID -->
+        <main id="phraseGrid" class="phrase-grid" aria-label="Auto-scanning phrase board"></main>
 
-    <!-- EXPLAINABLE LIVE BIO-HUD (DOCKED CLEANLY BELOW GRID — NEVER COVERS 3x3 TILES) -->
-    <section id="bioHudPanel" class="bio-hud" aria-label="Explainable Live Bio-HUD">
-      <div class="bio-hud-top">
-        <div class="bio-hud-explain">
+        <!-- F8: HANDS-FREE ROW-COLUMN SPELLING BOARD -->
+        <section id="spellingView" class="spelling-view hidden" aria-label="Hands-free Row-Column Spelling Board">
+          <div class="spelling-top">
+            <div class="spelling-compose-box">
+              <span class="compose-label">COMPOSED TEXT</span>
+              <div id="composedTextDisplay" class="composed-text"><span class="compose-placeholder">Start spelling...</span></div>
+            </div>
+            <div class="spelling-phase-pill" id="spellingPhasePill">
+              ROW SCAN — Long-blink to lock row
+            </div>
+          </div>
+          <div id="spellingRowsContainer" class="spelling-rows"></div>
+        </section>
+      </div>
+
+      <!-- EXPLAINABLE LIVE BIO-HUD RIGHT SIDEBAR (VISIBLE ALONGSIDE 3x3 GRID AT 125% SCALING!) -->
+      <aside id="bioHudPanel" class="bio-hud-sidebar" aria-label="Explainable Live Bio-HUD">
+        <div class="hud-sidebar-header">
           <span class="hud-tag">LIVE BIO-HUD</span>
-          <span id="comfortExplainText" class="explain-text">
-            Comfort Pace warming up · Scan 1.6s · Long-blink 0.60s
-          </span>
+          <span id="hudModeLabel" class="hud-mode-label">Fatigue-Aware Pacing</span>
         </div>
-        <div class="readiness-badges" id="readinessBadges">
+
+        <div id="comfortExplainText" class="explain-box">
+          Comfort Pace warming up · Scan 1.6s · Long-blink 0.60s
+        </div>
+
+        <div class="readiness-badges-grid" id="readinessBadges">
           <span class="r-badge waiting" data-sig="ear">EAR: WAITING</span>
           <span class="r-badge waiting" data-sig="expressions">EXPR: WAITING</span>
           <span class="r-badge face-only" data-sig="breathing">BREATH: FACE-ONLY</span>
           <span class="r-badge face-only" data-sig="pulse">PULSE: FACE-ONLY</span>
           <span class="r-badge face-only" data-sig="hrv">HRV: FACE-ONLY</span>
         </div>
-      </div>
-      <div class="bio-hud-charts">
-        <div class="chart-card">
-          <div class="chart-header">
-            <span>Eye Openness (EAR · 478 Landmarks)</span>
-            <span id="hudBlinkStatsText" class="chart-meta">Blinks/min: -- · Avg dur: --</span>
-          </div>
-          <canvas id="earCanvas" width="440" height="62"></canvas>
-        </div>
-        <div class="chart-card">
-          <div class="chart-header">
-            <span>Breathing Wave (upperTrace · Full Vitals)</span>
-            <span id="hudBaselineText" class="chart-meta">Baseline: Default (Phase 0)</span>
-          </div>
-          <canvas id="breathingCanvas" width="440" height="62"></canvas>
-        </div>
-      </div>
-    </section>
 
-    <!-- MOCK / REPLAY INTERACTIVE CONTROLS (UPGRADED WITH FATIGUE & EXPRESSION SIMULATORS) -->
+        <div class="chart-card">
+          <div class="chart-header">
+            <span>EAR (478 Landmarks)</span>
+            <span id="hudBlinkStatsText" class="chart-meta">--/min · --ms</span>
+          </div>
+          <canvas id="earCanvas" width="290" height="78"></canvas>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-header">
+            <span>Breathing Wave</span>
+            <span id="hudBreathMeta" class="chart-meta">upperTrace</span>
+          </div>
+          <canvas id="breathingCanvas" width="290" height="68"></canvas>
+        </div>
+
+        <div id="hudBaselineText" class="hud-baseline-note">
+          Baseline: Phase 0 Default (0.110 / 0.140)
+        </div>
+      </aside>
+    </div>
+
+    <!-- MOCK / REPLAY INTERACTIVE CONTROLS -->
     <section id="simBar" class="sim-bar hidden" aria-label="Mock and Replay controls">
       <div class="sim-bar-left">
         <span id="simModeBadge" class="sim-badge">MOCK MODE</span>
@@ -287,28 +336,22 @@
       </div>
     </section>
 
-    <!-- COMPACT SETTINGS & TRANSPARENCY FOOTER -->
+    <!-- COMPACT FOOTER -->
     <footer class="bottom-bar">
       <div class="tuning-controls">
-        <label title="Base scan interval (adjusted automatically in Comfort Pace mode)">
-          Base Scan: <strong id="scanSpeedVal">1.6s</strong>
-          <input id="scanSpeedSlider" type="range" min="1200" max="3000" step="100" value="1600" />
-        </label>
-        <label title="Base long-blink threshold (adjusted automatically in Comfort Pace mode)">
-          Base Blink: <strong id="blinkMsVal">0.60s</strong>
-          <input id="blinkMsSlider" type="range" min="400" max="1200" step="50" value="600" />
-        </label>
-        <label class="toggle-chip">
-          <input type="checkbox" id="soundCuesToggle" checked />
-          <span>Audio Cues</span>
-        </label>
+        <button id="recordBtn" class="btn btn-xs btn-outline" title="Record numeric EAR signals only (no video)">
+          ⏺ Record Signals
+        </button>
+        <span id="quickPaceSummary">Base Scan: 1.6s · Base Blink: 0.60s</span>
       </div>
       <div class="privacy-footnote">
         <span id="storageStatsText">Local log: 0 events · 0 video frames stored · Telemetry OFF</span>
       </div>
     </footer>
 
-    <!-- F2: PERSONAL 60s CALIBRATION MODAL -->
+    <!-- =========================================================
+         MODAL 1: F2 PERSONAL 60s CALIBRATION
+         ========================================================= -->
     <div id="calibrationModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="calModalTitle">
       <div class="modal-card">
         <div class="brand-badge">F2 · Personal Baseline Calibration</div>
@@ -332,6 +375,160 @@
         </div>
         <div class="modal-actions">
           <button id="calCancelBtn" class="btn btn-outline">Skip / Keep Defaults</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         MODAL 2: F9 SELF-SCORING TEST MODE & A/B CHARTS + CSV EXPORT
+         ========================================================= -->
+    <div id="testModeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="testModalTitle">
+      <div class="modal-card modal-wide">
+        <div class="modal-header-row">
+          <div>
+            <div class="brand-badge">F9 · Self-Scoring Validation &amp; A/B Comparison</div>
+            <h2 id="testModalTitle">Test Mode — Fixed Pace vs Comfort Pace</h2>
+          </div>
+          <button id="closeTestModalBtn" class="btn btn-outline btn-sm">✕ Close</button>
+        </div>
+
+        <div class="test-setup-panel">
+          <label>
+            Pacing Mode:
+            <select id="testSetupMode">
+              <option value="comfort">Comfort Pace (Fatigue-Aware)</option>
+              <option value="fixed">Fixed Pace (Control Baseline)</option>
+            </select>
+          </label>
+          <label>
+            Target Trials:
+            <select id="testSetupTrials">
+              <option value="10">10 trials (Quick Check)</option>
+              <option value="25">25 trials (Medium)</option>
+              <option value="50">50 trials (Phase 4 Standard)</option>
+            </select>
+          </label>
+          <label>
+            Condition:
+            <select id="testSetupCondition">
+              <option value="fresh">Fresh (Rested Eyes)</option>
+              <option value="fatigued">Fatigued (After 20–30 min use)</option>
+            </select>
+          </label>
+          <button id="startTestRunBtn" class="btn btn-primary">▶ Start Test Run</button>
+        </div>
+
+        <div class="ab-charts-section">
+          <div class="ab-charts-header">
+            <strong id="abSummaryHeadline">Saved Sessions: 0 Fixed · 0 Comfort</strong>
+            <button id="exportCsvBtn" class="btn btn-secondary btn-sm">📥 Export CSV</button>
+          </div>
+          <div class="ab-charts-grid">
+            <canvas id="chartErrorRate" width="260" height="170"></canvas>
+            <canvas id="chartAvgTime" width="260" height="170"></canvas>
+            <canvas id="chartUndos" width="260" height="170"></canvas>
+          </div>
+        </div>
+
+        <div class="test-history-wrap">
+          <div class="history-title">Completed Local Sessions</div>
+          <div id="testHistoryList" class="test-history-list">
+            <div class="micro-note">No completed test runs yet. Start a 10-trial check or 50-trial Phase 4 A/B run above.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         MODAL 3: SETTINGS, ACCESSIBILITY & CAREGIVER CUSTOM BOARD
+         ========================================================= -->
+    <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="modal-card modal-wide">
+        <div class="modal-header-row">
+          <div>
+            <div class="brand-badge">Settings · Accessibility &amp; Caregiver Tools</div>
+            <h2 id="settingsModalTitle">AuraVoice Settings</h2>
+          </div>
+          <button id="closeSettingsBtn" class="btn btn-outline btn-sm">✕ Close</button>
+        </div>
+
+        <div class="settings-grid">
+          <!-- Column 1: Timing, Speech & Sensing -->
+          <div class="settings-section">
+            <h3>Timing &amp; Sensing</h3>
+            <label class="setting-field">
+              <span>Long-Blink Selection Threshold: <strong id="setBlinkMsVal">0.60s</strong></span>
+              <input id="setBlinkMsSlider" type="range" min="400" max="1200" step="50" value="600" />
+            </label>
+            <label class="setting-field">
+              <span>Base Scan Interval: <strong id="setScanMsVal">1.6s</strong></span>
+              <input id="setScanMsSlider" type="range" min="1200" max="3000" step="100" value="1600" />
+            </label>
+            <label class="setting-field">
+              <span>Pause Hold Duration: <strong id="setPauseMsVal">3.0s</strong></span>
+              <input id="setPauseMsSlider" type="range" min="2000" max="4000" step="200" value="3000" />
+            </label>
+            <label class="setting-field">
+              <span>TTS Voice (Windows SpeechSynthesis)</span>
+              <select id="voiceSelect"></select>
+            </label>
+            <label class="setting-field">
+              <span>Pacing Mode</span>
+              <select id="setPaceModeSelect">
+                <option value="comfort">Comfort Pace (Fatigue-Aware Pacing)</option>
+                <option value="fixed">Fixed Pace (Manual Lock)</option>
+              </select>
+            </label>
+            <label class="setting-field">
+              <span>Posture / Sensing Mode</span>
+              <select id="setMetricsModeSelect">
+                <option value="face">Relaxed Posture — Face Only</option>
+                <option value="all">Full Vitals — Face + Breathing + Cardio</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- Column 2: Accessibility & Privacy Actions -->
+          <div class="settings-section">
+            <h3>Accessibility &amp; Display</h3>
+            <label class="setting-toggle">
+              <input type="checkbox" id="setHighContrastToggle" />
+              <span><strong>High Contrast Mode (WCAG AAA)</strong> — Pure black &amp; vivid borders</span>
+            </label>
+            <label class="setting-field">
+              <span>Interface Font Size</span>
+              <select id="setFontSizeSelect">
+                <option value="normal">Normal</option>
+                <option value="large">Large</option>
+                <option value="xlarge">Extra Large</option>
+              </select>
+            </label>
+            <label class="setting-toggle">
+              <input type="checkbox" id="soundCuesToggle" checked />
+              <span>Audio Feedback Cues (scan tick &amp; selection chimes)</span>
+            </label>
+
+            <h3 style="margin-top: 14px;">Calibration &amp; Privacy</h3>
+            <div class="settings-action-row">
+              <button id="settingsRecalibrateBtn" class="btn btn-primary btn-sm">🎯 Recalibrate (F2)</button>
+              <button id="deleteDataBtn" class="btn btn-danger btn-sm">🗑 Delete All Data (F6)</button>
+            </div>
+            <p class="micro-note">
+              Delete All Data permanently removes all local logs, personal baselines, Test Mode sessions, custom board edits, and CSV exports.
+            </p>
+          </div>
+        </div>
+
+        <!-- Caregiver Custom Board Editor -->
+        <div class="custom-board-editor">
+          <div class="custom-board-header">
+            <h3>Caregiver Custom Board (9 Tiles — "⭐ Custom" Tab)</h3>
+            <div class="custom-board-actions">
+              <button id="resetCustomBoardBtn" class="btn btn-outline btn-xs">Reset Defaults</button>
+              <button id="saveCustomBoardBtn" class="btn btn-primary btn-xs">💾 Save Custom Board</button>
+            </div>
+          </div>
+          <div id="customBoardRows" class="custom-board-grid"></div>
         </div>
       </div>
     </div>

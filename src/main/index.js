@@ -2,7 +2,7 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import { LongBlinkDetector } from '../detectors/longBlink.js';
 import { ReadinessTracker } from '../detectors/readinessTracker.js';
 import { BlinkStatsTracker } from '../detectors/blinkStats.js';
@@ -14,7 +14,8 @@ import { SmartSpectraAdapter } from '../signals/sdkAdapter.js';
 import { MockSignalSource } from '../signals/mockSource.js';
 import { SignalRecorder } from '../signals/recorder.js';
 import { SignalReplayer, listRecordings } from '../signals/replayer.js';
-import { LocalStore } from '../storage/localStore.js';
+import { LocalStore, DEFAULT_CUSTOM_BOARD_TILES } from '../storage/localStore.js';
+import { exportTrialsToCsv } from '../testing/testSession.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -360,6 +361,8 @@ function registerIpcHandlers() {
       recordings: getAvailableRecordings(),
       settings: currentSettings,
       recentPhrases: store.getRecentPhrases(3),
+      testSessions: store.loadTestSessions(),
+      defaultCustomBoardTiles: DEFAULT_CUSTOM_BOARD_TILES,
       storageStats: store.getStats(),
       boards: boardsData.boards,
       startInMockArg: START_IN_MOCK_ARG,
@@ -508,6 +511,75 @@ function registerIpcHandlers() {
     };
   });
 
+  ipcMain.handle('auravoice:switch-metrics-mode', async (_event, metricsMode) => {
+    const normalized = metricsMode === 'all' ? 'all' : 'face';
+    currentSettings = store.saveSettings({ metricsMode: normalized });
+
+    if (activeMode === 'mock' && activeSource instanceof MockSignalSource) {
+      activeSource.setIncludeVitals(normalized === 'all');
+      readinessTracker.setMetricsMode(normalized);
+      return { ok: true, metricsMode: normalized };
+    }
+
+    if (activeMode === 'live') {
+      const apiKey = getApiKey();
+      if (!apiKey) return { ok: false, error: 'Missing API key.' };
+      await stopActiveSource();
+      const adapter = new SmartSpectraAdapter({ apiKey, metricsMode: normalized });
+      wireSignalSource(adapter, 'live', normalized);
+      try {
+        adapter.start();
+      } catch (err) {
+        await stopActiveSource();
+        return { ok: false, error: err.message };
+      }
+      return { ok: true, metricsMode: normalized };
+    }
+
+    return { ok: true, metricsMode: normalized };
+  });
+
+  ipcMain.handle('auravoice:save-test-session', (_event, session) => {
+    if (!session || !Array.isArray(session.trials)) {
+      return { ok: false, error: 'Invalid test session payload.' };
+    }
+    store.saveTestSession(session);
+    return {
+      ok: true,
+      testSessions: store.loadTestSessions(),
+      storageStats: store.getStats(),
+    };
+  });
+
+  ipcMain.handle('auravoice:export-test-csv', async (_event, sessions) => {
+    const list = Array.isArray(sessions) && sessions.length > 0 ? sessions : store.loadTestSessions();
+    if (list.length === 0) {
+      return { ok: false, error: 'No Test Mode sessions available to export.' };
+    }
+
+    const csv = exportTrialsToCsv(list);
+    fs.mkdirSync(store.exportsDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const defaultPath = path.join(store.exportsDir, `auravoice-test-${stamp}.csv`);
+
+    let targetPath = defaultPath;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const saveResult = await dialog.showSaveDialog(mainWindow, {
+        title: 'Export AuraVoice Test Mode Results (CSV)',
+        defaultPath,
+        filters: [{ name: 'CSV Files', extensions: ['csv'] }],
+      });
+      if (saveResult.canceled || !saveResult.filePath) {
+        return { ok: true, canceled: true };
+      }
+      targetPath = saveResult.filePath;
+    }
+
+    fs.writeFileSync(targetPath, csv, 'utf8');
+    const rowCount = list.reduce((acc, s) => acc + (s.trials?.length || 0), 0);
+    return { ok: true, canceled: false, filePath: targetPath, rowCount };
+  });
+
   ipcMain.handle('auravoice:delete-all-data', async () => {
     if (recorder.isRecording) {
       await recorder.stop();
@@ -527,6 +599,7 @@ function registerIpcHandlers() {
       ok: true,
       settings: currentSettings,
       recentPhrases: [],
+      testSessions: [],
       storageStats: store.getStats(),
       recordings: getAvailableRecordings(),
     };

@@ -7,26 +7,34 @@ import {
   playHelpBell,
 } from './speech.js';
 import { BioHudRenderer } from './bioHud.js';
+import { renderComparisonCharts } from './testCharts.js';
+import { suggestWords, applyWordSuggestion } from '../board/wordPredictor.js';
+import { RowColScanner, buildSpellingRows } from '../board/rowColScanner.js';
+import { TestSessionRunner, compareFixedVsComfort } from '../testing/testSession.js';
 
 const speech = new SpeechController();
 
-const TILE_RING_RADIUS = 20;
+const TILE_RING_RADIUS = 18;
 const TILE_RING_CIRCUMFERENCE = 2 * Math.PI * TILE_RING_RADIUS;
 const MINI_RING_RADIUS = 15;
 const MINI_RING_CIRCUMFERENCE = 2 * Math.PI * MINI_RING_RADIUS;
 
 const state = {
   screen: 'consent', // 'consent' | 'workspace'
+  view: 'grid',      // 'grid' | 'spelling'
   mode: 'off',       // 'off' | 'live' | 'mock' | 'replay'
   paused: false,
   recording: false,
   calibrating: false,
   blinkConsentArmed: false,
+  helpAlertActive: false,
   paceMode: 'comfort',
   toneOverride: 'auto',
   bioHudVisible: true,
   effectiveScanMs: 1600,
   effectiveSelectMs: 600,
+  baseBoards: [],
+  defaultCustomBoardTiles: [],
   boards: [],
   activeBoardId: 'essentials',
   scanIndex: 0,
@@ -34,6 +42,17 @@ const state = {
   settings: null,
   lastSpoken: null,
   recentPhrases: [],
+  testSessions: [],
+  activeTestRunner: null,
+  latestTelemetry: {
+    scanIntervalMs: 1600,
+    minSelectMs: 600,
+    blinkRatePerMin: null,
+    avgBlinkDurationMs: null,
+  },
+  wordList: [],
+  composedText: '',
+  spellingScanner: new RowColScanner([], { maxColLoops: 2 }),
   scanTimer: null,
   toastTimer: null,
   isEyeHeld: false,
@@ -60,12 +79,16 @@ const el = {
   validationText: document.getElementById('validationText'),
   paceModeBtn: document.getElementById('paceModeBtn'),
   calibrateBtn: document.getElementById('calibrateBtn'),
+  testModeBtn: document.getElementById('testModeBtn'),
   toggleHudBtn: document.getElementById('toggleHudBtn'),
-  voiceSelect: document.getElementById('voiceSelect'),
+  settingsBtn: document.getElementById('settingsBtn'),
   pauseBtn: document.getElementById('pauseBtn'),
   recordBtn: document.getElementById('recordBtn'),
   stopCameraBtn: document.getElementById('stopCameraBtn'),
-  deleteDataBtn: document.getElementById('deleteDataBtn'),
+
+  helpAlertBanner: document.getElementById('helpAlertBanner'),
+  ringAgainBtn: document.getElementById('ringAgainBtn'),
+  dismissHelpBtn: document.getElementById('dismissHelpBtn'),
 
   listenerToneBadge: document.getElementById('listenerToneBadge'),
   listenerToneEmoji: document.getElementById('listenerToneEmoji'),
@@ -75,6 +98,14 @@ const el = {
   speakAgainBtn: document.getElementById('speakAgainBtn'),
   recentPhrases: document.getElementById('recentPhrases'),
 
+  testActiveBanner: document.getElementById('testActiveBanner'),
+  testTrialCounter: document.getElementById('testTrialCounter'),
+  testModeMetaPill: document.getElementById('testModeMetaPill'),
+  testTargetPhrase: document.getElementById('testTargetPhrase'),
+  testLiveAccuracy: document.getElementById('testLiveAccuracy'),
+  stopTestRunBtn: document.getElementById('stopTestRunBtn'),
+
+  boardBar: document.getElementById('boardBar'),
   boardTabs: document.getElementById('boardTabs'),
   handsFreeNextBoardBtn: document.getElementById('handsFreeNextBoardBtn'),
   scanBoardSwitchToggle: document.getElementById('scanBoardSwitchToggle'),
@@ -83,7 +114,12 @@ const el = {
   holdProgressFill: document.getElementById('holdProgressFill'),
   pausedBanner: document.getElementById('pausedBanner'),
   resumeNowBtn: document.getElementById('resumeNowBtn'),
+
   phraseGrid: document.getElementById('phraseGrid'),
+  spellingView: document.getElementById('spellingView'),
+  composedTextDisplay: document.getElementById('composedTextDisplay'),
+  spellingPhasePill: document.getElementById('spellingPhasePill'),
+  spellingRowsContainer: document.getElementById('spellingRowsContainer'),
 
   bioHudPanel: document.getElementById('bioHudPanel'),
   comfortExplainText: document.getElementById('comfortExplainText'),
@@ -105,11 +141,7 @@ const el = {
   replayProgressText: document.getElementById('replayProgressText'),
   replayBarFill: document.getElementById('replayBarFill'),
 
-  scanSpeedSlider: document.getElementById('scanSpeedSlider'),
-  scanSpeedVal: document.getElementById('scanSpeedVal'),
-  blinkMsSlider: document.getElementById('blinkMsSlider'),
-  blinkMsVal: document.getElementById('blinkMsVal'),
-  soundCuesToggle: document.getElementById('soundCuesToggle'),
+  quickPaceSummary: document.getElementById('quickPaceSummary'),
   storageStatsText: document.getElementById('storageStatsText'),
 
   calibrationModal: document.getElementById('calibrationModal'),
@@ -119,6 +151,39 @@ const el = {
   calRemainingText: document.getElementById('calRemainingText'),
   calLiveEar: document.getElementById('calLiveEar'),
   calCancelBtn: document.getElementById('calCancelBtn'),
+
+  testModeModal: document.getElementById('testModeModal'),
+  closeTestModalBtn: document.getElementById('closeTestModalBtn'),
+  testSetupMode: document.getElementById('testSetupMode'),
+  testSetupTrials: document.getElementById('testSetupTrials'),
+  testSetupCondition: document.getElementById('testSetupCondition'),
+  startTestRunBtn: document.getElementById('startTestRunBtn'),
+  abSummaryHeadline: document.getElementById('abSummaryHeadline'),
+  exportCsvBtn: document.getElementById('exportCsvBtn'),
+  chartErrorRate: document.getElementById('chartErrorRate'),
+  chartAvgTime: document.getElementById('chartAvgTime'),
+  chartUndos: document.getElementById('chartUndos'),
+  testHistoryList: document.getElementById('testHistoryList'),
+
+  settingsModal: document.getElementById('settingsModal'),
+  closeSettingsBtn: document.getElementById('closeSettingsBtn'),
+  setBlinkMsSlider: document.getElementById('setBlinkMsSlider'),
+  setBlinkMsVal: document.getElementById('setBlinkMsVal'),
+  setScanMsSlider: document.getElementById('setScanMsSlider'),
+  setScanMsVal: document.getElementById('setScanMsVal'),
+  setPauseMsSlider: document.getElementById('setPauseMsSlider'),
+  setPauseMsVal: document.getElementById('setPauseMsVal'),
+  voiceSelect: document.getElementById('voiceSelect'),
+  setPaceModeSelect: document.getElementById('setPaceModeSelect'),
+  setMetricsModeSelect: document.getElementById('setMetricsModeSelect'),
+  setHighContrastToggle: document.getElementById('setHighContrastToggle'),
+  setFontSizeSelect: document.getElementById('setFontSizeSelect'),
+  soundCuesToggle: document.getElementById('soundCuesToggle'),
+  settingsRecalibrateBtn: document.getElementById('settingsRecalibrateBtn'),
+  deleteDataBtn: document.getElementById('deleteDataBtn'),
+  customBoardRows: document.getElementById('customBoardRows'),
+  resetCustomBoardBtn: document.getElementById('resetCustomBoardBtn'),
+  saveCustomBoardBtn: document.getElementById('saveCustomBoardBtn'),
 
   toast: document.getElementById('toast'),
 };
@@ -142,19 +207,46 @@ function showConsentError(message) {
   el.consentError.classList.remove('hidden');
 }
 
+function rebuildBoardsList() {
+  const customTiles =
+    Array.isArray(state.settings?.customBoardTiles) && state.settings.customBoardTiles.length === 9
+      ? state.settings.customBoardTiles
+      : state.defaultCustomBoardTiles;
+
+  state.boards = [
+    ...state.baseBoards,
+    {
+      id: 'custom',
+      name: 'Custom',
+      emoji: '⭐',
+      description: 'Caregiver customizable 3x3 board',
+      tiles: customTiles.map((t) => ({ ...t })),
+    },
+  ];
+}
+
 function getActiveBoard() {
   return state.boards.find((b) => b.id === state.activeBoardId) || state.boards[0];
 }
 
 function getScanSlotCount() {
+  if (state.activeTestRunner) return 9; // Keep scan focused strictly on the 9 tiles during Test Mode
   return state.includeBoardSwitchInScan ? 10 : 9;
+}
+
+function applyAccessibilityTheme() {
+  const highContrast = Boolean(state.settings?.highContrast);
+  const fontSize = state.settings?.fontSize || 'normal';
+  document.body.classList.toggle('theme-high-contrast', highContrast);
+  document.body.classList.toggle('font-large', fontSize === 'large');
+  document.body.classList.toggle('font-xlarge', fontSize === 'xlarge');
 }
 
 function updateStorageStats(stats) {
   if (!stats) return;
   const kb = (stats.totalBytes / 1024).toFixed(1);
   el.storageStatsText.textContent =
-    `Local log: ${stats.eventCount} events (${kb} KB) · 0 video frames stored · Telemetry OFF`;
+    `Local log: ${stats.eventCount} events · ${stats.testSessionCount ?? state.testSessions.length} test run(s) (${kb} KB) · 0 video frames · Telemetry OFF`;
 }
 
 function updateBaselineSummary(baseline) {
@@ -178,6 +270,7 @@ function updatePaceModeUi() {
   const isFixed = state.paceMode === 'fixed';
   el.paceModeBtn.classList.toggle('fixed-mode', isFixed);
   el.paceModeBtn.textContent = isFixed ? '🔒 Fixed Pace' : '⚡ Comfort Pace';
+  el.setPaceModeSelect.value = state.paceMode;
 }
 
 function updateToneOverrideButtons() {
@@ -204,7 +297,6 @@ function setBadge(sigKey, status, detailText) {
 
 function updateReadinessBadges(readiness, liveTone) {
   if (!readiness) return;
-
   setBadge(
     'ear',
     readiness.ear.status,
@@ -212,35 +304,31 @@ function updateReadinessBadges(readiness, liveTone) {
       ? `EAR: ${readiness.ear.value.toFixed(3)}`
       : `EAR: ${readiness.ear.status}`
   );
-
   const toneLabel = liveTone?.tone ? TONE_PROFILES[liveTone.tone]?.label || liveTone.tone : 'READY';
   setBadge(
     'expressions',
     readiness.expressions.status,
     readiness.expressions.ready ? `EXPR: ${toneLabel}` : `EXPR: ${readiness.expressions.status}`
   );
-
   setBadge(
     'breathing',
     readiness.breathing.status,
     readiness.breathing.ready && typeof readiness.breathing.rate === 'number'
-      ? `BREATH: ${readiness.breathing.rate.toFixed(1)} rpm`
+      ? `BREATH: ${readiness.breathing.rate.toFixed(1)}`
       : `BREATH: ${readiness.breathing.status === 'FACE_ONLY_MODE' ? 'FACE-ONLY' : readiness.breathing.status}`
   );
-
   setBadge(
     'pulse',
     readiness.pulse.status,
     readiness.pulse.ready && typeof readiness.pulse.value === 'number'
-      ? `PULSE: ${Math.round(readiness.pulse.value)} bpm`
+      ? `PULSE: ${Math.round(readiness.pulse.value)}`
       : `PULSE: ${readiness.pulse.status === 'FACE_ONLY_MODE' ? 'FACE-ONLY' : readiness.pulse.status}`
   );
-
   setBadge(
     'hrv',
     readiness.hrv.status,
     readiness.hrv.ready && typeof readiness.hrv.rmssd === 'number'
-      ? `HRV: ${Math.round(readiness.hrv.rmssd)} ms`
+      ? `HRV: ${Math.round(readiness.hrv.rmssd)}`
       : `HRV: ${readiness.hrv.status === 'FACE_ONLY_MODE' ? 'FACE-ONLY' : readiness.hrv.status}`
   );
 }
@@ -255,7 +343,6 @@ function populateRecordingsDropdown(recordings = []) {
     el.agreeReplayBtn.disabled = true;
     return;
   }
-
   for (const rec of recordings) {
     const opt = document.createElement('option');
     opt.value = rec.path;
@@ -269,7 +356,6 @@ function populateRecordingsDropdown(recordings = []) {
 function populateVoiceSelect(voices) {
   const preferred = state.settings?.voiceName || 'Microsoft Zira';
   el.voiceSelect.innerHTML = '';
-
   if (!voices || voices.length === 0) {
     const opt = document.createElement('option');
     opt.value = '';
@@ -282,13 +368,12 @@ function populateVoiceSelect(voices) {
   for (const v of voices) {
     const opt = document.createElement('option');
     opt.value = v.name;
-    opt.textContent = `${v.name.replace('Microsoft ', '')} (${v.lang})`;
+    opt.textContent = `${v.name} (${v.lang})`;
     el.voiceSelect.appendChild(opt);
     if (!matchedValue && v.name.toLowerCase().includes(preferred.toLowerCase())) {
       matchedValue = v.name;
     }
   }
-
   if (matchedValue) {
     el.voiceSelect.value = matchedValue;
     speech.setPreferredVoice(matchedValue);
@@ -303,7 +388,6 @@ function renderRecentPhrases() {
     el.recentPhrases.innerHTML = '<span class="recent-empty">None yet</span>';
     return;
   }
-
   for (const item of state.recentPhrases.slice(0, 3)) {
     const btn = document.createElement('button');
     const toneEmoji = TONE_PROFILES[item.tone]?.emoji || '';
@@ -325,6 +409,7 @@ function renderBoardTabs() {
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-selected', String(board.id === state.activeBoardId));
     btn.textContent = `${idx + 1}. ${board.emoji} ${board.name}`;
+    btn.disabled = Boolean(state.activeTestRunner);
     btn.addEventListener('click', () => void switchBoard(board.id, 'click'));
     el.boardTabs.appendChild(btn);
   });
@@ -340,17 +425,18 @@ function renderBoardTabs() {
 function renderPhraseGrid() {
   const board = getActiveBoard();
   if (!board) return;
+  const targetId = state.activeTestRunner?.currentTarget?.id || null;
 
   el.phraseGrid.innerHTML = '';
   board.tiles.forEach((tile, idx) => {
     const card = document.createElement('button');
-    card.className = `tile action-${tile.action}`;
+    card.className = `tile action-${tile.action}${targetId === tile.id ? ' test-target-hint' : ''}`;
     card.dataset.index = String(idx);
     card.innerHTML = `
       <div class="tile-ring-wrap" aria-hidden="true">
-        <svg class="tile-ring" viewBox="0 0 48 48">
-          <circle class="ring-track" cx="24" cy="24" r="${TILE_RING_RADIUS}"></circle>
-          <circle class="ring-fill" cx="24" cy="24" r="${TILE_RING_RADIUS}"
+        <svg class="tile-ring" viewBox="0 0 44 44">
+          <circle class="ring-track" cx="22" cy="22" r="${TILE_RING_RADIUS}"></circle>
+          <circle class="ring-fill" cx="22" cy="22" r="${TILE_RING_RADIUS}"
             stroke-dasharray="${TILE_RING_CIRCUMFERENCE.toFixed(1)}"
             stroke-dashoffset="${TILE_RING_CIRCUMFERENCE.toFixed(1)}"></circle>
         </svg>
@@ -358,7 +444,6 @@ function renderPhraseGrid() {
       </div>
       <div class="tile-emoji">${tile.emoji}</div>
       <div class="tile-label">${tile.label}</div>
-      ${tile.action === 'spell' ? '<div class="tile-sub">Phase 3 Preview</div>' : ''}
     `;
     card.addEventListener('click', () => {
       state.scanIndex = idx;
@@ -380,6 +465,11 @@ function renderPhraseGrid() {
 }
 
 function highlightActiveScanSlot() {
+  if (state.view === 'spelling') {
+    highlightSpellingScan();
+    return;
+  }
+
   const tiles = el.phraseGrid.querySelectorAll('.tile');
   tiles.forEach((tileEl, idx) => {
     tileEl.classList.toggle('scan-active', !state.paused && !state.calibrating && state.scanIndex === idx);
@@ -390,7 +480,7 @@ function highlightActiveScanSlot() {
   });
 
   const isBoardSwitchActive =
-    !state.paused && !state.calibrating && state.includeBoardSwitchInScan && state.scanIndex === 9;
+    !state.paused && !state.calibrating && !state.activeTestRunner && state.includeBoardSwitchInScan && state.scanIndex === 9;
   el.handsFreeNextBoardBtn.classList.toggle('scan-active', isBoardSwitchActive);
   if (!isBoardSwitchActive) {
     el.handsFreeNextBoardBtn.classList.remove('ready-select', 'charging-pause');
@@ -406,13 +496,329 @@ function resetRingOnElement(tileEl, circumference) {
   if (pct) pct.textContent = '';
 }
 
+// ================= F7: CALL SOMEONE ALERT =================
+function triggerHelpCallAlert(trigger = 'long_blink') {
+  state.helpAlertActive = true;
+  el.helpAlertBanner.classList.remove('hidden');
+  el.appWorkspace.classList.add('help-alert-active');
+  playHelpBell();
+  setTimeout(() => {
+    void speakPhrase('I need help!', '🔔', 'urgent', trigger, 'HELP CALL (F7)');
+  }, 420);
+}
+
+function dismissHelpAlert() {
+  state.helpAlertActive = false;
+  el.helpAlertBanner.classList.add('hidden');
+  el.appWorkspace.classList.remove('help-alert-active');
+  speech.stop();
+  showToast('✅ Help call dismissed.');
+}
+
+// ================= F8: ROW-COLUMN SPELLING BOARD =================
+function openSpellingBoard() {
+  if (state.activeTestRunner) {
+    showToast('Finish or end Test Mode before opening Spelling Board.');
+    return;
+  }
+  state.view = 'spelling';
+  el.phraseGrid.classList.add('hidden');
+  el.boardBar.classList.add('hidden');
+  el.spellingView.classList.remove('hidden');
+  refreshSpellingModel(true);
+  showToast('🔤 Spelling Board — Row-Column hands-free scanning active.');
+}
+
+function closeSpellingBoard() {
+  state.view = 'grid';
+  el.spellingView.classList.add('hidden');
+  el.boardBar.classList.remove('hidden');
+  el.phraseGrid.classList.remove('hidden');
+  renderPhraseGrid();
+}
+
+function refreshSpellingModel(resetScanner = false) {
+  const suggestions = suggestWords(state.composedText, state.wordList, 5);
+  const rows = buildSpellingRows(suggestions);
+  state.spellingScanner.setRows(rows);
+  if (resetScanner) state.spellingScanner.reset();
+
+  if (state.composedText) {
+    el.composedTextDisplay.textContent = `${state.composedText}|`;
+  } else {
+    el.composedTextDisplay.innerHTML = '<span class="compose-placeholder">Start spelling...</span>';
+  }
+
+  el.spellingRowsContainer.innerHTML = '';
+  rows.forEach((row, rIdx) => {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'spell-row';
+    rowEl.dataset.row = String(rIdx);
+    row.forEach((cell, cIdx) => {
+      const btn = document.createElement('button');
+      btn.className = `spell-key type-${cell.type}`;
+      btn.dataset.row = String(rIdx);
+      btn.dataset.col = String(cIdx);
+      btn.textContent = cell.label;
+      btn.addEventListener('click', () => {
+        const tone = state.toneOverride !== 'auto' ? state.toneOverride : 'calm';
+        void applySpellingCell(cell, 'click', {
+          tone,
+          sourceLabel: state.toneOverride !== 'auto' ? 'MANUAL OVERRIDE' : 'SPELLING',
+        });
+      });
+      rowEl.appendChild(btn);
+    });
+    el.spellingRowsContainer.appendChild(rowEl);
+  });
+
+  highlightSpellingScan();
+}
+
+function highlightSpellingScan() {
+  const st = state.spellingScanner.getState();
+  el.spellingPhasePill.classList.toggle('col-phase', st.phase === 'col');
+  el.spellingPhasePill.textContent =
+    st.phase === 'col'
+      ? `COLUMN SCAN (Row ${st.rowIndex + 1}) — Long-blink to pick key`
+      : 'ROW SCAN — Long-blink to lock row';
+
+  el.spellingRowsContainer.querySelectorAll('.spell-row').forEach((rowEl) => {
+    const r = Number(rowEl.dataset.row);
+    rowEl.classList.toggle('row-active', !state.paused && st.phase === 'row' && r === st.rowIndex);
+    rowEl.classList.toggle('row-locked', !state.paused && st.phase === 'col' && r === st.rowIndex);
+  });
+
+  el.spellingRowsContainer.querySelectorAll('.spell-key').forEach((keyEl) => {
+    const r = Number(keyEl.dataset.row);
+    const c = Number(keyEl.dataset.col);
+    const isColActive = !state.paused && st.phase === 'col' && r === st.rowIndex && c === st.colIndex;
+    keyEl.classList.toggle('col-active', isColActive);
+    if (!isColActive) keyEl.classList.remove('ready-select');
+  });
+}
+
+async function applySpellingCell(cell, trigger = 'long_blink', toneMeta = { tone: 'calm', sourceLabel: 'AUTO EXPRESSION' }) {
+  if (!cell) return;
+  if (state.settings?.soundCuesEnabled) playSelectChime();
+
+  if (cell.type === 'suggestion') {
+    state.composedText = applyWordSuggestion(state.composedText, cell.value);
+    refreshSpellingModel(true);
+    return;
+  }
+
+  if (cell.type === 'letter') {
+    const isStart = state.composedText.trim().length === 0;
+    state.composedText += isStart ? cell.value.toUpperCase() : cell.value.toLowerCase();
+    refreshSpellingModel(true);
+    return;
+  }
+
+  // Command row
+  if (cell.value === 'space') {
+    if (state.composedText && !state.composedText.endsWith(' ')) state.composedText += ' ';
+    refreshSpellingModel(true);
+  } else if (cell.value === 'delete') {
+    state.composedText = state.composedText.slice(0, -1);
+    refreshSpellingModel(true);
+  } else if (cell.value === 'clear') {
+    state.composedText = '';
+    refreshSpellingModel(true);
+  } else if (cell.value === 'back') {
+    closeSpellingBoard();
+  } else if (cell.value === 'speak') {
+    const phrase = state.composedText.trim();
+    if (!phrase) {
+      showToast('Type or choose a word first before speaking.');
+      return;
+    }
+    await speakPhrase(phrase, '🔤', toneMeta.tone, trigger, toneMeta.sourceLabel);
+    state.composedText = '';
+    refreshSpellingModel(true);
+  }
+}
+
+// ================= F9: SELF-SCORING TEST MODE =================
+function openTestModeModal() {
+  refreshTestSummaryUi();
+  el.testModeModal.classList.remove('hidden');
+}
+
+function closeTestModeModal() {
+  el.testModeModal.classList.add('hidden');
+}
+
+function refreshTestSummaryUi() {
+  const comparison = compareFixedVsComfort(state.testSessions);
+  el.abSummaryHeadline.textContent =
+    `Saved Sessions: ${comparison.sessionCounts.fixed} Fixed (${comparison.fixed.totalTrials} trials) · ${comparison.sessionCounts.comfort} Comfort (${comparison.comfort.totalTrials} trials)`;
+
+  renderComparisonCharts(
+    {
+      errorCanvas: el.chartErrorRate,
+      timeCanvas: el.chartAvgTime,
+      undoCanvas: el.chartUndos,
+    },
+    comparison
+  );
+
+  el.testHistoryList.innerHTML = '';
+  if (state.testSessions.length === 0) {
+    el.testHistoryList.innerHTML =
+      '<div class="micro-note">No completed test runs yet. Start a 10-trial check or 50-trial Phase 4 A/B run above.</div>';
+    return;
+  }
+
+  for (const s of [...state.testSessions].reverse()) {
+    const row = document.createElement('div');
+    row.className = 'history-row';
+    const dt = new Date(s.completedAtIso || s.startedAtIso).toLocaleString();
+    row.innerHTML = `
+      <span><strong>${s.mode === 'comfort' ? '⚡ Comfort' : '🔒 Fixed'}</strong> · ${s.condition} · ${s.summary.totalTrials} trials</span>
+      <span>Err: <strong>${s.summary.errorRatePct}%</strong> · Avg: <strong>${s.summary.avgSelectionTimeMs}ms</strong> · Undos: <strong>${s.summary.totalUndos}</strong></span>
+      <span class="micro-note">${dt}</span>
+    `;
+    el.testHistoryList.appendChild(row);
+  }
+}
+
+async function startTestModeRun() {
+  const mode = el.testSetupMode.value;
+  const totalTrials = Number(el.testSetupTrials.value) || 10;
+  const condition = el.testSetupCondition.value;
+
+  // Enforce selected pacing mode & switch to Essentials board cleanly
+  const paceRes = await window.auraVoice.setPaceMode(mode);
+  if (paceRes?.ok) {
+    state.paceMode = paceRes.mode;
+    updatePaceModeUi();
+    if (paceRes.comfortPace) applyComfortPaceSnapshot(paceRes.comfortPace);
+  }
+
+  if (state.view === 'spelling') closeSpellingBoard();
+  state.activeBoardId = 'essentials';
+  state.scanIndex = 0;
+
+  const essentials = state.boards.find((b) => b.id === 'essentials') || state.boards[0];
+  state.activeTestRunner = new TestSessionRunner({
+    mode,
+    condition,
+    totalTrials,
+    candidateTiles: essentials.tiles,
+  });
+
+  closeTestModeModal();
+  el.testActiveBanner.classList.remove('hidden');
+  updateActiveTestBanner();
+  renderBoardTabs();
+  renderPhraseGrid();
+  showToast(`🧪 Test Mode started: ${mode.toUpperCase()} · ${totalTrials} trials (${condition})`);
+}
+
+function updateActiveTestBanner() {
+  const runner = state.activeTestRunner;
+  if (!runner) {
+    el.testActiveBanner.classList.add('hidden');
+    return;
+  }
+  const currentNum = Math.min(runner.totalTrials, runner.trials.length + 1);
+  el.testTrialCounter.textContent = `TRIAL ${currentNum} / ${runner.totalTrials}`;
+  el.testModeMetaPill.textContent = `${runner.mode === 'comfort' ? 'Comfort Pace' : 'Fixed Pace'} · ${runner.condition}`;
+  const tgt = runner.currentTarget;
+  el.testTargetPhrase.textContent = tgt ? `${tgt.emoji} ${tgt.label}` : '--';
+
+  const doneCount = runner.trials.length;
+  const okCount = runner.trials.filter((t) => t.correct).length;
+  el.testLiveAccuracy.textContent =
+    doneCount > 0 ? `Accuracy: ${Math.round((okCount / doneCount) * 100)}% (${okCount}/${doneCount})` : 'Accuracy: --';
+}
+
+async function endTestModeRun(savePartial = false) {
+  const runner = state.activeTestRunner;
+  state.activeTestRunner = null;
+  el.testActiveBanner.classList.add('hidden');
+  renderBoardTabs();
+  renderPhraseGrid();
+
+  if (runner && savePartial && runner.trials.length > 0) {
+    const rec = runner.toSessionRecord();
+    const res = await window.auraVoice.saveTestSession(rec);
+    if (res?.ok) {
+      state.testSessions = res.testSessions;
+      updateStorageStats(res.storageStats);
+    }
+    openTestModeModal();
+  }
+}
+
+// ================= SETTINGS & CAREGIVER CUSTOM BOARD =================
+function renderCustomBoardEditor() {
+  const customBoard = state.boards.find((b) => b.id === 'custom');
+  const tiles = customBoard ? customBoard.tiles : state.defaultCustomBoardTiles;
+  el.customBoardRows.innerHTML = '';
+
+  tiles.forEach((tile, idx) => {
+    const box = document.createElement('div');
+    box.className = 'custom-tile-editor';
+    const isFixedAction = tile.action === 'spell' || tile.action === 'undo';
+    box.innerHTML = `
+      <div class="custom-tile-top">
+        <input class="cb-emoji" type="text" value="${tile.emoji || ''}" maxlength="4" data-idx="${idx}" />
+        <input class="cb-label" type="text" value="${tile.label || ''}" placeholder="Label" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
+      </div>
+      <input class="cb-speak" type="text" value="${tile.speakText || ''}" placeholder="${isFixedAction ? 'Built-in action' : 'Spoken sentence'}" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
+    `;
+    el.customBoardRows.appendChild(box);
+  });
+}
+
+function openSettingsModal() {
+  syncSettingsControls();
+  renderCustomBoardEditor();
+  el.settingsModal.classList.remove('hidden');
+}
+
+function closeSettingsModal() {
+  el.settingsModal.classList.add('hidden');
+}
+
+function syncSettingsControls() {
+  if (!state.settings) return;
+  const scanMs = state.settings.scanIntervalMs || 1600;
+  const blinkMs = state.settings.detector?.minSelectMs || 600;
+  const pauseMs = state.settings.detector?.pauseHoldMs || 3000;
+
+  el.setScanMsSlider.value = String(scanMs);
+  el.setScanMsVal.textContent = `${(scanMs / 1000).toFixed(1)}s`;
+  el.setBlinkMsSlider.value = String(blinkMs);
+  el.setBlinkMsVal.textContent = `${(blinkMs / 1000).toFixed(2)}s`;
+  el.setPauseMsSlider.value = String(pauseMs);
+  el.setPauseMsVal.textContent = `${(pauseMs / 1000).toFixed(1)}s`;
+  el.setPaceModeSelect.value = state.paceMode;
+  el.setMetricsModeSelect.value = state.settings.metricsMode || 'face';
+  el.setHighContrastToggle.checked = Boolean(state.settings.highContrast);
+  el.setFontSizeSelect.value = state.settings.fontSize || 'normal';
+  el.soundCuesToggle.checked = Boolean(state.settings.soundCuesEnabled);
+  el.quickPaceSummary.textContent = `Base Scan: ${(scanMs / 1000).toFixed(1)}s · Base Blink: ${(blinkMs / 1000).toFixed(2)}s`;
+}
+
+// ================= CORE SCANNING & HOLD VISUALS =================
 function updateHoldVisuals(sig) {
   const isCharging = sig.closed && sig.stage !== 'idle' && sig.stage !== 'cooldown';
   const isPauseStage = sig.stage === 'charging_pause' || sig.stage === 'pause_triggered';
   const progress = isPauseStage ? sig.pauseProgress : sig.selectProgress;
 
   if (!state.paused && !state.calibrating) {
-    if (state.scanIndex < 9) {
+    if (state.view === 'spelling') {
+      const st = state.spellingScanner.getState();
+      if (st.phase === 'col') {
+        const keyEl = el.spellingRowsContainer.querySelector(
+          `.spell-key[data-row="${st.rowIndex}"][data-col="${st.colIndex}"]`
+        );
+        if (keyEl) keyEl.classList.toggle('ready-select', sig.stage === 'ready_select');
+      }
+    } else if (state.scanIndex < 9) {
       const activeTile = el.phraseGrid.querySelector(`.tile[data-index="${state.scanIndex}"]`);
       if (activeTile) {
         activeTile.classList.toggle('ready-select', sig.stage === 'ready_select');
@@ -448,11 +854,12 @@ function updateHoldVisuals(sig) {
   el.holdProgressFill.style.width = `${Math.round(progress * 100)}%`;
 
   if (state.paused) {
+    const pauseSec = ((state.settings?.detector?.pauseHoldMs || 3000) / 1000).toFixed(1);
     el.holdBannerText.textContent =
       sig.stage === 'pause_triggered'
         ? 'Resuming now — you may open your eyes!'
-        : `Keep eyes closed to RESUME (${(sig.holdMs / 1000).toFixed(1)}s / 3.0s)...`;
-    el.holdProgressFill.style.width = `${Math.min(100, Math.round((sig.holdMs / 3000) * 100))}%`;
+        : `Keep eyes closed to RESUME (${(sig.holdMs / 1000).toFixed(1)}s / ${pauseSec}s)...`;
+    el.holdProgressFill.style.width = `${Math.min(100, Math.round((sig.holdMs / (state.settings?.detector?.pauseHoldMs || 3000)) * 100))}%`;
     return;
   }
 
@@ -460,9 +867,9 @@ function updateHoldVisuals(sig) {
     const targetSec = (state.effectiveSelectMs / 1000).toFixed(2);
     el.holdBannerText.textContent = `Hold eyes closed to select (${(sig.holdMs / 1000).toFixed(2)}s / ${targetSec}s)...`;
   } else if (sig.stage === 'ready_select') {
-    el.holdBannerText.textContent = 'Ready! Open eyes now to select highlighted tile (or keep holding 3s to pause).';
+    el.holdBannerText.textContent = 'Ready! Open eyes now to select highlighted item (or keep holding 3s to pause).';
   } else if (sig.stage === 'charging_pause') {
-    el.holdBannerText.textContent = `Hold 3s to PAUSE (${(sig.holdMs / 1000).toFixed(1)}s / 3.0s)...`;
+    el.holdBannerText.textContent = `Hold to PAUSE (${(sig.holdMs / 1000).toFixed(1)}s)...`;
   } else if (sig.stage === 'pause_triggered') {
     el.holdBannerText.textContent = 'Pause toggled — you may open your eyes!';
   }
@@ -473,10 +880,17 @@ function startScanLoop() {
   const intervalMs = state.effectiveScanMs || state.settings?.scanIntervalMs || 1600;
   state.scanTimer = setInterval(() => {
     if (state.screen !== 'workspace' || state.paused || state.calibrating || state.mode === 'off') return;
+    if (!el.settingsModal.classList.contains('hidden') || !el.testModeModal.classList.contains('hidden')) return;
     if (state.isEyeHeld) return;
 
-    state.scanIndex = (state.scanIndex + 1) % getScanSlotCount();
-    highlightActiveScanSlot();
+    if (state.view === 'spelling') {
+      state.spellingScanner.advance();
+      highlightSpellingScan();
+    } else {
+      state.scanIndex = (state.scanIndex + 1) % getScanSlotCount();
+      highlightActiveScanSlot();
+    }
+
     if (state.settings?.soundCuesEnabled) playScanTick();
   }, intervalMs);
 }
@@ -568,24 +982,61 @@ async function activateTile(tile, trigger = 'long_blink', toneMeta = { tone: 'ca
     tileEl.classList.add('just-selected');
   }
 
+  // Handle F9 active Test Mode scoring first!
+  if (state.activeTestRunner) {
+    if (tile.action === 'undo') {
+      state.activeTestRunner.recordUndo();
+      if (state.settings?.soundCuesEnabled) playSelectChime();
+      const res = await window.auraVoice.recordEvent({ type: 'undo', boardId: state.activeBoardId, trigger, mode: state.mode });
+      if (res?.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
+      showToast('↩️ Undo counted for current test trial.');
+      return;
+    }
+    if (tile.action === 'spell') {
+      showToast('Spell tile disabled during Test Mode.');
+      return;
+    }
+
+    const outcome = state.activeTestRunner.recordSelection(tile, state.latestTelemetry);
+    if (outcome.recorded) {
+      if (state.settings?.soundCuesEnabled) playSelectChime();
+      showToast(
+        outcome.trial.correct
+          ? `✅ Correct! (${outcome.trial.selectionTimeMs}ms)`
+          : `❌ Selected "${tile.label}" (target was "${outcome.trial.targetPhrase}")`,
+        1800
+      );
+
+      if (outcome.completed && outcome.session) {
+        const saveRes = await window.auraVoice.saveTestSession(outcome.session);
+        if (saveRes?.ok) {
+          state.testSessions = saveRes.testSessions;
+          updateStorageStats(saveRes.storageStats);
+        }
+        state.activeTestRunner = null;
+        el.testActiveBanner.classList.add('hidden');
+        renderBoardTabs();
+        renderPhraseGrid();
+        openTestModeModal();
+        showToast('🎉 Test Mode run complete! View comparison charts or export CSV.', 4000);
+        return;
+      }
+
+      updateActiveTestBanner();
+      renderPhraseGrid();
+      return;
+    }
+  }
+
+  // Standard Communication Mode
   if (tile.action === 'alert') {
-    playHelpBell();
-    setTimeout(() => {
-      void speakPhrase(tile.speakText, tile.emoji, toneMeta.tone, trigger, toneMeta.sourceLabel);
-    }, 350);
-    showToast('🔔 Alert bell sounded: "I need help!"', 3200);
+    triggerHelpCallAlert(trigger);
     return;
   }
 
   if (tile.action === 'spell') {
     if (state.settings?.soundCuesEnabled) playSelectChime();
-    el.listenerText.textContent = '🔤 Spelling Board — coming in Phase 3';
-    showToast('Spell board will be unlocked in Phase 3 (F8).', 3000);
-    await window.auraVoice.recordEvent({
-      type: 'spell_placeholder_selected',
-      boardId: state.activeBoardId,
-      trigger,
-    });
+    openSpellingBoard();
     return;
   }
 
@@ -594,10 +1045,10 @@ async function activateTile(tile, trigger = 'long_blink', toneMeta = { tone: 'ca
     speech.stop();
     if (state.activeBoardId !== 'essentials') {
       await switchBoard('essentials', 'undo_back');
-      showToast('↩️ Returned to Essentials board (Undo logged for Comfort Pace).');
+      showToast('↩️ Returned to Essentials board (Undo logged).');
     } else {
       el.listenerText.textContent = '↩️ Last selection undone';
-      showToast('↩️ Undo logged — Comfort Pace adjusted.');
+      showToast('↩️ Undo logged — Comfort Pace updated.');
     }
     const res = await window.auraVoice.recordEvent({
       type: 'undo',
@@ -638,17 +1089,18 @@ function applyComfortPaceSnapshot(pace) {
   if (!pace) return;
   el.comfortExplainText.textContent = pace.explanation;
   state.effectiveSelectMs = pace.minSelectMs;
+  state.latestTelemetry.scanIntervalMs = pace.scanIntervalMs;
+  state.latestTelemetry.minSelectMs = pace.minSelectMs;
 
   if (pace.scanIntervalMs !== state.effectiveScanMs) {
     state.effectiveScanMs = pace.scanIntervalMs;
-    if (state.screen === 'workspace') {
-      startScanLoop();
-    }
+    if (state.screen === 'workspace') startScanLoop();
   }
 }
 
 function enterWorkspace(mode) {
   state.screen = 'workspace';
+  state.view = 'grid';
   state.mode = mode;
   state.paused = false;
   state.calibrating = false;
@@ -660,6 +1112,9 @@ function enterWorkspace(mode) {
   el.consentScreen.classList.add('hidden');
   el.appWorkspace.classList.remove('hidden');
   el.calibrationModal.classList.add('hidden');
+  el.spellingView.classList.add('hidden');
+  el.phraseGrid.classList.remove('hidden');
+  el.boardBar.classList.remove('hidden');
 
   bioHud.reset();
   updateCameraLed({ mode, paused: false });
@@ -677,6 +1132,9 @@ function enterWorkspace(mode) {
 async function returnToConsentScreen() {
   stopScanLoop();
   speech.stop();
+  dismissHelpAlert();
+  state.activeTestRunner = null;
+  el.testActiveBanner.classList.add('hidden');
   await window.auraVoice.cancelCalibration();
   await window.auraVoice.stopSession();
   state.screen = 'consent';
@@ -688,9 +1146,9 @@ async function returnToConsentScreen() {
 
   el.appWorkspace.classList.add('hidden');
   el.calibrationModal.classList.add('hidden');
+  el.testModeModal.classList.add('hidden');
+  el.settingsModal.classList.add('hidden');
   el.consentScreen.classList.remove('hidden');
-  el.blinkConsentHint.textContent =
-    'Optional 2-step flow: caregiver clicks once to arm camera so the user can confirm with a 0.6s long blink.';
   showConsentError('');
 }
 
@@ -717,22 +1175,18 @@ async function startSessionFlow(mode) {
     return;
   }
 
-  if (mode === 'mock') {
-    el.mockVitalsToggle.checked = options.metricsMode === 'all';
-  }
+  if (state.settings) state.settings.metricsMode = options.metricsMode;
+  if (mode === 'mock') el.mockVitalsToggle.checked = options.metricsMode === 'all';
 
   enterWorkspace(mode);
-  if (mode === 'live') {
-    showToast('Camera started locally. Click 🎯 Calibrate (60s) anytime to personalize thresholds.');
-  } else if (mode === 'mock') {
-    showToast('Mock Mode active — try Fatigue (Mild/High), Face tones, or 🎯 Calibrate (15s)!');
-  } else if (mode === 'replay') {
-    showToast(`Replaying ${res.fileName}`);
-  }
+  if (mode === 'live') showToast('Camera started locally. Hold eyes closed 0.6s to select.');
+  else if (mode === 'mock') showToast('Mock Mode active — try Spell, Call someone, Test Mode, or Settings!');
+  else if (mode === 'replay') showToast(`Replaying ${res.fileName}`);
 }
 
 async function startCalibrationFlow() {
   if (state.screen !== 'workspace') return;
+  closeSettingsModal();
   const durationMs = state.mode === 'mock' ? 15_000 : 60_000;
   const res = await window.auraVoice.startCalibration(durationMs);
   if (!res?.ok) return;
@@ -769,13 +1223,9 @@ window.auraVoice.onSignalState((sig) => {
   state.isEyeHeld = Boolean(sig.closed);
 
   if (state.screen === 'consent' && state.blinkConsentArmed) {
-    if (sig.closed) {
-      el.blinkConsentHint.textContent =
-        `Blink-to-confirm holding: ${Math.round(sig.selectProgress * 100)}% (open eyes at 100% to agree)...`;
-    } else {
-      el.blinkConsentHint.textContent =
-        `Camera armed (EAR=${sig.ear ? sig.ear.toFixed(3) : '--'}). User: hold eyes closed for 0.6s to confirm consent.`;
-    }
+    el.blinkConsentHint.textContent = sig.closed
+      ? `Blink-to-confirm holding: ${Math.round(sig.selectProgress * 100)}% (open eyes at 100% to agree)...`
+      : `Camera armed (EAR=${sig.ear ? sig.ear.toFixed(3) : '--'}). User: hold eyes closed for 0.6s to confirm consent.`;
     return;
   }
 
@@ -783,12 +1233,12 @@ window.auraVoice.onSignalState((sig) => {
 
   const earStr = typeof sig.ear === 'number' ? sig.ear.toFixed(3) : '--';
   el.earValue.textContent = earStr;
-  if (state.calibrating) {
-    el.calLiveEar.textContent = earStr;
-  }
+  if (state.calibrating) el.calLiveEar.textContent = earStr;
 
-  if (sig.comfortPace) {
-    applyComfortPaceSnapshot(sig.comfortPace);
+  if (sig.comfortPace) applyComfortPaceSnapshot(sig.comfortPace);
+  if (sig.blinkStats) {
+    state.latestTelemetry.blinkRatePerMin = sig.blinkStats.blinkRatePerMin;
+    state.latestTelemetry.avgBlinkDurationMs = sig.blinkStats.avgBlinkDurationMs;
   }
 
   if (state.bioHudVisible) {
@@ -797,13 +1247,13 @@ window.auraVoice.onSignalState((sig) => {
     if (sig.blinkStats) {
       const rateStr =
         sig.blinkStats.blinkRatePerMin !== null
-          ? `${sig.blinkStats.blinkRatePerMin.toFixed(1)}/min`
-          : 'warming up';
+          ? `${sig.blinkStats.blinkRatePerMin.toFixed(1)}/m`
+          : 'warm';
       const durStr =
         sig.blinkStats.avgBlinkDurationMs !== null
           ? `${Math.round(sig.blinkStats.avgBlinkDurationMs)}ms`
           : '--';
-      el.hudBlinkStatsText.textContent = `Blinks: ${rateStr} · Avg dur: ${durStr} · Undos: ${sig.blinkStats.recentUndoCount}`;
+      el.hudBlinkStatsText.textContent = `${rateStr} · ${durStr} · U:${sig.blinkStats.recentUndoCount}`;
     }
   }
 
@@ -829,8 +1279,8 @@ window.auraVoice.onCalibrationUpdate((update) => {
     highlightActiveScanSlot();
     if (state.settings?.soundCuesEnabled) playSelectChime();
     showToast(
-      `🎯 Calibrated! Open EAR ${update.result.openEarMedian.toFixed(2)}, close thr ${update.result.closeThreshold.toFixed(3)}, blink ${update.result.baselineBlinkRatePerMin}/m`,
-      4500
+      `🎯 Calibrated! Open EAR ${update.result.openEarMedian.toFixed(2)}, close thr ${update.result.closeThreshold.toFixed(3)}`,
+      4200
     );
   }
 });
@@ -844,6 +1294,7 @@ window.auraVoice.onDetectorEvent((ev) => {
   }
 
   if (state.screen !== 'workspace' || state.calibrating) return;
+  if (!el.settingsModal.classList.contains('hidden') || !el.testModeModal.classList.contains('hidden')) return;
 
   if (ev.type === 'pause_toggle') {
     state.paused = Boolean(ev.paused);
@@ -857,21 +1308,31 @@ window.auraVoice.onDetectorEvent((ev) => {
   }
 
   if (ev.type === 'select' && !state.paused) {
-    if (state.scanIndex === 9 && state.includeBoardSwitchInScan) {
+    const tone = ev.toneInfo?.tone || 'calm';
+    const sourceLabel =
+      ev.toneInfo?.source === 'manual'
+        ? 'MANUAL OVERRIDE'
+        : ev.toneInfo?.source === 'auto'
+          ? '1S PRE-BLINK EXPRESSION'
+          : 'DEFAULT CALM';
+
+    if (state.view === 'spelling') {
+      const outcome = state.spellingScanner.select();
+      if (outcome.action === 'enter_row') {
+        if (state.settings?.soundCuesEnabled) playScanTick();
+        highlightSpellingScan();
+      } else if (outcome.action === 'pick_cell') {
+        void applySpellingCell(outcome.cell, 'long_blink', { tone, sourceLabel });
+      }
+      return;
+    }
+
+    if (state.scanIndex === 9 && state.includeBoardSwitchInScan && !state.activeTestRunner) {
       void cycleNextBoard('long_blink');
     } else {
       const board = getActiveBoard();
       const tile = board?.tiles[state.scanIndex];
-      if (tile) {
-        const tone = ev.toneInfo?.tone || 'calm';
-        const sourceLabel =
-          ev.toneInfo?.source === 'manual'
-            ? 'MANUAL OVERRIDE'
-            : ev.toneInfo?.source === 'auto'
-              ? '1S PRE-BLINK EXPRESSION'
-              : 'DEFAULT CALM';
-        void activateTile(tile, 'long_blink', { tone, sourceLabel });
-      }
+      if (tile) void activateTile(tile, 'long_blink', { tone, sourceLabel });
     }
   }
 });
@@ -884,15 +1345,13 @@ window.auraVoice.onSessionStatus((status) => {
   if (typeof status.recording === 'boolean') {
     state.recording = status.recording;
     el.recordBtn.classList.toggle('recording-active', state.recording);
-    el.recordBtn.textContent = state.recording ? '⏹ Stop Rec' : '⏺ Record';
+    el.recordBtn.textContent = state.recording ? '⏹ Stop Rec' : '⏺ Record Signals';
   }
   if (status.validation) {
     const v = status.validation;
     el.validationText.textContent = v.ok ? 'kOk · Ready' : `${v.codeName}${v.hint ? ` — ${v.hint}` : ''}`;
   }
-  if (status.error) {
-    showToast(`SDK: ${status.error.codeName} (${status.error.message})`, 4000);
-  }
+  if (status.error) showToast(`SDK: ${status.error.codeName} (${status.error.message})`, 4000);
   if (status.replayEnded) {
     showToast(`Replay finished: ${status.replayEnded.fileName}`, 3500);
     updateCameraLed({ mode: 'off', paused: false });
@@ -926,15 +1385,12 @@ el.paceModeBtn.addEventListener('click', async () => {
     state.paceMode = res.mode;
     updatePaceModeUi();
     if (res.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
-    showToast(
-      state.paceMode === 'comfort'
-        ? '⚡ Comfort Pace enabled (fatigue-aware pacing).'
-        : '🔒 Fixed Pace locked manually.'
-    );
+    showToast(state.paceMode === 'comfort' ? '⚡ Comfort Pace enabled.' : '🔒 Fixed Pace locked manually.');
   }
 });
 
 el.calibrateBtn.addEventListener('click', () => void startCalibrationFlow());
+el.settingsRecalibrateBtn.addEventListener('click', () => void startCalibrationFlow());
 el.calCancelBtn.addEventListener('click', async () => {
   await window.auraVoice.cancelCalibration();
   state.calibrating = false;
@@ -943,11 +1399,32 @@ el.calCancelBtn.addEventListener('click', async () => {
   showToast('Calibration skipped — using current thresholds.');
 });
 
+el.testModeBtn.addEventListener('click', openTestModeModal);
+el.closeTestModalBtn.addEventListener('click', closeTestModeModal);
+el.startTestRunBtn.addEventListener('click', () => void startTestModeRun());
+el.stopTestRunBtn.addEventListener('click', () => void endTestModeRun(true));
+el.exportCsvBtn.addEventListener('click', async () => {
+  const res = await window.auraVoice.exportTestCsv(state.testSessions);
+  if (!res?.ok) {
+    showToast(res?.error || 'No test data to export.');
+    return;
+  }
+  if (!res.canceled) {
+    showToast(`📥 Exported ${res.rowCount} trial(s) -> ${res.filePath}`, 4500);
+  }
+});
+
+el.settingsBtn.addEventListener('click', openSettingsModal);
+el.closeSettingsBtn.addEventListener('click', closeSettingsModal);
+
 el.toggleHudBtn.addEventListener('click', async () => {
   state.bioHudVisible = !state.bioHudVisible;
   updateBioHudVisibility();
   await window.auraVoice.updateSettings({ bioHudVisible: state.bioHudVisible });
 });
+
+el.ringAgainBtn.addEventListener('click', () => triggerHelpCallAlert('ring_again'));
+el.dismissHelpBtn.addEventListener('click', dismissHelpAlert);
 
 document.querySelectorAll('.tone-pill[data-tone-override]').forEach((btn) => {
   btn.addEventListener('click', async () => {
@@ -956,9 +1433,7 @@ document.querySelectorAll('.tone-pill[data-tone-override]').forEach((btn) => {
     if (res?.ok) {
       state.toneOverride = res.toneOverride;
       updateToneOverrideButtons();
-      if (val !== 'auto') {
-        updateToneBadge(val, 'MANUAL OVERRIDE');
-      }
+      if (val !== 'auto') updateToneBadge(val, 'MANUAL OVERRIDE');
       showToast(val === 'auto' ? 'Voice tone: Auto (1s pre-blink expression)' : `Voice tone locked: ${val}`);
     }
   });
@@ -989,11 +1464,113 @@ el.scanBoardSwitchToggle.addEventListener('change', () => {
   highlightActiveScanSlot();
 });
 
+// Settings controls
+el.setBlinkMsSlider.addEventListener('input', async () => {
+  const ms = Number(el.setBlinkMsSlider.value);
+  el.setBlinkMsVal.textContent = `${(ms / 1000).toFixed(2)}s`;
+  state.settings.detector.minSelectMs = ms;
+  syncSettingsControls();
+  const res = await window.auraVoice.updateSettings({ detector: { minSelectMs: ms } });
+  if (res?.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
+});
+
+el.setScanMsSlider.addEventListener('input', async () => {
+  const ms = Number(el.setScanMsSlider.value);
+  el.setScanMsVal.textContent = `${(ms / 1000).toFixed(1)}s`;
+  state.settings.scanIntervalMs = ms;
+  syncSettingsControls();
+  const res = await window.auraVoice.updateSettings({ scanIntervalMs: ms });
+  if (res?.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
+});
+
+el.setPauseMsSlider.addEventListener('input', async () => {
+  const ms = Number(el.setPauseMsSlider.value);
+  el.setPauseMsVal.textContent = `${(ms / 1000).toFixed(1)}s`;
+  state.settings.detector.pauseHoldMs = ms;
+  await window.auraVoice.updateSettings({ detector: { pauseHoldMs: ms } });
+});
+
 el.voiceSelect.addEventListener('change', async () => {
   const voiceName = el.voiceSelect.value;
   speech.setPreferredVoice(voiceName);
   await window.auraVoice.updateSettings({ voiceName });
   showToast(`Voice set to ${voiceName}`);
+});
+
+el.setPaceModeSelect.addEventListener('change', async () => {
+  const res = await window.auraVoice.setPaceMode(el.setPaceModeSelect.value);
+  if (res?.ok) {
+    state.paceMode = res.mode;
+    updatePaceModeUi();
+    if (res.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
+  }
+});
+
+el.setMetricsModeSelect.addEventListener('change', async () => {
+  const mode = el.setMetricsModeSelect.value;
+  const res = await window.auraVoice.switchMetricsMode(mode);
+  if (res?.ok) {
+    state.settings.metricsMode = res.metricsMode;
+    el.mockVitalsToggle.checked = res.metricsMode === 'all';
+    showToast(`Posture mode switched to: ${res.metricsMode === 'all' ? 'Full Vitals' : 'Relaxed Face-Only'}`);
+  } else {
+    showToast(res?.error || 'Could not switch posture mode.');
+  }
+});
+
+el.setHighContrastToggle.addEventListener('change', async () => {
+  state.settings.highContrast = el.setHighContrastToggle.checked;
+  applyAccessibilityTheme();
+  await window.auraVoice.updateSettings({ highContrast: state.settings.highContrast });
+});
+
+el.setFontSizeSelect.addEventListener('change', async () => {
+  state.settings.fontSize = el.setFontSizeSelect.value;
+  applyAccessibilityTheme();
+  await window.auraVoice.updateSettings({ fontSize: state.settings.fontSize });
+});
+
+el.soundCuesToggle.addEventListener('change', async () => {
+  state.settings.soundCuesEnabled = el.soundCuesToggle.checked;
+  await window.auraVoice.updateSettings({ soundCuesEnabled: state.settings.soundCuesEnabled });
+});
+
+el.saveCustomBoardBtn.addEventListener('click', async () => {
+  const baseTiles = state.defaultCustomBoardTiles.map((t) => ({ ...t }));
+  const emojiInputs = el.customBoardRows.querySelectorAll('input.cb-emoji');
+  const labelInputs = el.customBoardRows.querySelectorAll('input.cb-label');
+  const speakInputs = el.customBoardRows.querySelectorAll('input.cb-speak');
+
+  const updated = baseTiles.map((tile, idx) => {
+    const emoji = emojiInputs[idx]?.value.trim() || tile.emoji;
+    const isFixedAction = tile.action === 'spell' || tile.action === 'undo';
+    return {
+      ...tile,
+      emoji,
+      label: isFixedAction ? tile.label : (labelInputs[idx]?.value.trim() || tile.label),
+      speakText: isFixedAction ? tile.speakText : (speakInputs[idx]?.value.trim() || labelInputs[idx]?.value.trim() || tile.speakText),
+    };
+  });
+
+  const res = await window.auraVoice.updateSettings({ customBoardTiles: updated });
+  if (res?.ok) {
+    state.settings = res.settings;
+    rebuildBoardsList();
+    renderBoardTabs();
+    if (state.activeBoardId === 'custom') renderPhraseGrid();
+    showToast('💾 Saved Caregiver Custom Board ("⭐ Custom" tab).');
+  }
+});
+
+el.resetCustomBoardBtn.addEventListener('click', async () => {
+  const res = await window.auraVoice.updateSettings({ customBoardTiles: null });
+  if (res?.ok) {
+    state.settings = res.settings;
+    rebuildBoardsList();
+    renderCustomBoardEditor();
+    if (state.activeBoardId === 'custom') renderPhraseGrid();
+    showToast('Custom board reset to defaults.');
+  }
 });
 
 el.recordBtn.addEventListener('click', async () => {
@@ -1009,7 +1586,7 @@ el.recordBtn.addEventListener('click', async () => {
 
 el.deleteDataBtn.addEventListener('click', async () => {
   const confirmed = window.confirm(
-    'Delete ALL locally stored AuraVoice logs, recent phrases, personal calibration baselines, numeric recordings, and settings?'
+    'Delete ALL locally stored AuraVoice logs, recent phrases, personal baselines, Test Mode sessions, custom board edits, and CSV exports?'
   );
   if (!confirmed) return;
 
@@ -1019,7 +1596,10 @@ el.deleteDataBtn.addEventListener('click', async () => {
     state.paceMode = res.settings.paceMode || 'comfort';
     state.toneOverride = res.settings.toneOverride || 'auto';
     state.recentPhrases = [];
+    state.testSessions = [];
     state.lastSpoken = null;
+    rebuildBoardsList();
+    applyAccessibilityTheme();
     el.listenerText.textContent = 'All local data deleted. Ready when you are.';
     el.speakAgainBtn.disabled = true;
     updateToneBadge('calm', 'RESET');
@@ -1027,32 +1607,14 @@ el.deleteDataBtn.addEventListener('click', async () => {
     updateToneOverrideButtons();
     updateBaselineSummary(null);
     renderRecentPhrases();
+    renderBoardTabs();
+    renderPhraseGrid();
+    renderCustomBoardEditor();
+    syncSettingsControls();
     updateStorageStats(res.storageStats);
     populateRecordingsDropdown(res.recordings);
-    syncSlidersFromSettings();
     showToast('🗑 All local data permanently deleted.');
   }
-});
-
-el.scanSpeedSlider.addEventListener('input', async () => {
-  const ms = Number(el.scanSpeedSlider.value);
-  el.scanSpeedVal.textContent = `${(ms / 1000).toFixed(1)}s`;
-  state.settings.scanIntervalMs = ms;
-  const res = await window.auraVoice.updateSettings({ scanIntervalMs: ms });
-  if (res?.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
-});
-
-el.blinkMsSlider.addEventListener('input', async () => {
-  const ms = Number(el.blinkMsSlider.value);
-  el.blinkMsVal.textContent = `${(ms / 1000).toFixed(2)}s`;
-  state.settings.detector.minSelectMs = ms;
-  const res = await window.auraVoice.updateSettings({ detector: { minSelectMs: ms } });
-  if (res?.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
-});
-
-el.soundCuesToggle.addEventListener('change', async () => {
-  state.settings.soundCuesEnabled = el.soundCuesToggle.checked;
-  await window.auraVoice.updateSettings({ soundCuesEnabled: state.settings.soundCuesEnabled });
 });
 
 // Mock simulation controls
@@ -1069,7 +1631,7 @@ document.querySelectorAll('.sim-fatigue').forEach((btn) => {
     document.querySelectorAll('.sim-fatigue').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     await window.auraVoice.mockSetFatigue(level);
-    showToast(`Mock eye fatigue set to: ${level.toUpperCase()} (watch Comfort Pace adapt!)`);
+    showToast(`Mock eye fatigue set to: ${level.toUpperCase()}`);
   });
 });
 
@@ -1096,6 +1658,13 @@ el.mockVitalsToggle.addEventListener('change', async () => {
 window.addEventListener('keydown', (e) => {
   if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
 
+  if (e.key === 'Escape') {
+    if (!el.settingsModal.classList.contains('hidden')) closeSettingsModal();
+    if (!el.testModeModal.classList.contains('hidden')) closeTestModeModal();
+    if (state.helpAlertActive) dismissHelpAlert();
+    return;
+  }
+
   if (state.screen === 'consent') {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -1117,9 +1686,13 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (e.key === '1' && state.boards[0]) { void switchBoard(state.boards[0].id, 'hotkey'); return; }
-  if (e.key === '2' && state.boards[1]) { void switchBoard(state.boards[1].id, 'hotkey'); return; }
-  if (e.key === '3' && state.boards[2]) { void switchBoard(state.boards[2].id, 'hotkey'); return; }
+  if (state.view === 'grid' && !state.activeTestRunner) {
+    const idx = Number(e.key) - 1;
+    if (idx >= 0 && idx < state.boards.length && e.key >= '1' && e.key <= '4') {
+      void switchBoard(state.boards[idx].id, 'hotkey');
+      return;
+    }
+  }
 
   if (state.mode === 'mock') {
     const k = e.key.toLowerCase();
@@ -1143,29 +1716,28 @@ window.addEventListener('keyup', (e) => {
   }
 });
 
-function syncSlidersFromSettings() {
-  if (!state.settings) return;
-  const scanMs = state.settings.scanIntervalMs || 1600;
-  const blinkMs = state.settings.detector?.minSelectMs || 600;
-  el.scanSpeedSlider.value = String(scanMs);
-  el.scanSpeedVal.textContent = `${(scanMs / 1000).toFixed(1)}s`;
-  el.blinkMsSlider.value = String(blinkMs);
-  el.blinkMsVal.textContent = `${(blinkMs / 1000).toFixed(2)}s`;
-  el.soundCuesToggle.checked = Boolean(state.settings.soundCuesEnabled);
-}
-
 // ================= BOOTSTRAP =================
 async function bootstrap() {
   speech.onVoicesUpdated = (voices) => populateVoiceSelect(voices);
 
-  const info = await window.auraVoice.getBootstrap();
-  state.boards = info.boards || [];
+  const [info, words] = await Promise.all([
+    window.auraVoice.getBootstrap(),
+    fetch('./assets/common-words-1000.json').then((r) => r.json()).catch(() => []),
+  ]);
+
+  state.wordList = Array.isArray(words) ? words : [];
+  state.baseBoards = info.boards || [];
+  state.defaultCustomBoardTiles = info.defaultCustomBoardTiles || [];
   state.settings = info.settings;
   state.activeBoardId = info.settings?.activeBoardId || 'essentials';
   state.paceMode = info.settings?.paceMode || 'comfort';
   state.toneOverride = info.settings?.toneOverride || 'auto';
   state.bioHudVisible = info.settings?.bioHudVisible !== false;
   state.recentPhrases = info.recentPhrases || [];
+  state.testSessions = info.testSessions || [];
+
+  rebuildBoardsList();
+  applyAccessibilityTheme();
 
   el.sdkVersionBadge.textContent = `SmartSpectra SDK v${info.sdkVersion} · Telemetry OFF`;
   if (info.hasApiKey) {
@@ -1183,7 +1755,7 @@ async function bootstrap() {
 
   populateRecordingsDropdown(info.recordings);
   populateVoiceSelect(speech.refreshVoices());
-  syncSlidersFromSettings();
+  syncSettingsControls();
   updatePaceModeUi();
   updateToneOverrideButtons();
   updateBioHudVisibility();
