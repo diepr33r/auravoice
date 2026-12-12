@@ -343,6 +343,7 @@ function createWindow() {
     height: 860,
     minWidth: 960,
     minHeight: 700,
+    show: false,
     backgroundColor: '#0b1220',
     title: 'AuraVoice — Hands-Free Communication Aid',
     webPreferences: {
@@ -351,6 +352,13 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
   });
 
   mainWindow.loadFile(path.join(PROJECT_ROOT, 'src', 'renderer', 'index.html'));
