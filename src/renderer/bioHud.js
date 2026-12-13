@@ -1,9 +1,44 @@
 /**
  * Real-time Canvas Waveform Renderer for Explainable Live Bio-HUD.
+ * Styled to match the AuraVoice Warm Dark Graphite instrument palette (+ WCAG AAA High Contrast)
+ * with crisp DPR scaling on Windows 125%+ displays.
+ *
  * Renders:
  *   1. Eye Openness (EAR) waveform with closeThreshold & openThreshold guide lines.
  *   2. Breathing upperTrace waveform (only when READY; displays honest waiting/face-only note otherwise).
  */
+
+function getHudPalette() {
+  const hc = typeof document !== 'undefined' && document.body?.classList.contains('theme-high-contrast');
+  if (hc) {
+    return {
+      bg: '#000000',
+      grid: 'rgba(255, 255, 255, 0.22)',
+      closeLine: '#ff4d4f',
+      openLine: '#ffbe0b',
+      label: '#ffffff',
+      muted: '#e5e5e5',
+      earTrace: '#ffff00',
+      earClosed: '#00ff7f',
+      earFill: 'rgba(255, 255, 0, 0.08)',
+      breathTrace: '#00ff7f',
+      breathRate: '#00ff7f',
+    };
+  }
+  return {
+    bg: '#0c0c0b',
+    grid: 'rgba(240, 236, 228, 0.06)',
+    closeLine: 'rgba(229, 72, 77, 0.72)',
+    openLine: 'rgba(224, 162, 59, 0.62)',
+    label: 'rgba(240, 236, 228, 0.56)',
+    muted: '#8d887f',
+    earTrace: '#34c6b8',
+    earClosed: '#4cc38a',
+    earFill: 'rgba(52, 198, 184, 0.08)',
+    breathTrace: '#4cc38a',
+    breathRate: '#b4afa5',
+  };
+}
 
 export class BioHudRenderer {
   constructor(earCanvas, breathingCanvas) {
@@ -13,13 +48,21 @@ export class BioHudRenderer {
     this.breathBuffer = [];
     this.maxEarPoints = 150;
     this.maxBreathPoints = 200;
+    this.lastEarOpts = { closeThreshold: 0.110, openThreshold: 0.140, closed: false };
+    this.lastBreathOpts = { status: 'FACE_ONLY_MODE', rate: null };
   }
 
   reset() {
     this.earBuffer = [];
     this.breathBuffer = [];
-    this.drawEar({ closeThreshold: 0.110, openThreshold: 0.140 });
-    this.drawBreathing({ status: 'FACE_ONLY_MODE' });
+    this.lastEarOpts = { closeThreshold: 0.110, openThreshold: 0.140, closed: false };
+    this.lastBreathOpts = { status: 'FACE_ONLY_MODE', rate: null };
+    this.redraw();
+  }
+
+  redraw() {
+    this.drawEar(this.lastEarOpts);
+    this.drawBreathing(this.lastBreathOpts);
   }
 
   pushSample(sig) {
@@ -36,36 +79,55 @@ export class BioHudRenderer {
       this.breathBuffer = [];
     }
 
-    this.drawEar({
+    this.lastEarOpts = {
       closeThreshold: sig.closeThreshold ?? 0.110,
       openThreshold: sig.openThreshold ?? 0.140,
       closed: Boolean(sig.closed),
-    });
-
-    this.drawBreathing({
+    };
+    this.lastBreathOpts = {
       status: brStatus,
       rate: sig.readiness?.breathing?.rate ?? null,
-    });
+    };
+
+    this.redraw();
   }
 
-  _prepCanvas(canvas) {
+  _prepCanvas(canvas, palette) {
     if (!canvas) return null;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(160, Math.round(rect.width || canvas.width));
     const h = Math.max(54, Math.round(rect.height || canvas.height));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#09111f';
+    ctx.fillStyle = palette.bg;
     ctx.fillRect(0, 0, w, h);
+
+    // Subtle horizontal instrument hairlines
+    ctx.strokeStyle = palette.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(h * 0.25) + 0.5);
+    ctx.lineTo(w, Math.round(h * 0.25) + 0.5);
+    ctx.moveTo(0, Math.round(h * 0.5) + 0.5);
+    ctx.lineTo(w, Math.round(h * 0.5) + 0.5);
+    ctx.moveTo(0, Math.round(h * 0.75) + 0.5);
+    ctx.lineTo(w, Math.round(h * 0.75) + 0.5);
+    ctx.stroke();
+
     return { ctx, w, h };
   }
 
   drawEar({ closeThreshold = 0.110, openThreshold = 0.140, closed = false } = {}) {
-    const prep = this._prepCanvas(this.earCanvas);
+    const palette = getHudPalette();
+    const prep = this._prepCanvas(this.earCanvas, palette);
     if (!prep) return;
     const { ctx, w, h } = prep;
 
@@ -73,45 +135,64 @@ export class BioHudRenderer {
     const maxY = 0.34;
     const toY = (val) => h - ((Math.max(minY, Math.min(maxY, val)) - minY) / (maxY - minY)) * (h - 10) - 5;
 
-    // Close threshold guide line (red dashed)
-    const yClose = toY(closeThreshold);
+    // Close threshold guide line
+    const yClose = Math.round(toY(closeThreshold)) + 0.5;
     ctx.save();
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
-    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = palette.closeLine;
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, yClose);
     ctx.lineTo(w, yClose);
     ctx.stroke();
 
-    // Open threshold guide line (amber dashed)
-    const yOpen = toY(openThreshold);
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.7)';
+    // Open threshold guide line
+    const yOpen = Math.round(toY(openThreshold)) + 0.5;
+    ctx.strokeStyle = palette.openLine;
     ctx.beginPath();
     ctx.moveTo(0, yOpen);
     ctx.lineTo(w, yOpen);
     ctx.stroke();
     ctx.restore();
 
-    // Labels for thresholds
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.65)';
-    ctx.font = '10px Consolas, monospace';
-    ctx.fillText(`open ${openThreshold.toFixed(2)}`, 4, Math.max(11, yOpen - 3));
-    ctx.fillText(`close ${closeThreshold.toFixed(2)}`, 4, Math.min(h - 3, yClose + 11));
+    // Threshold mono labels
+    ctx.fillStyle = palette.label;
+    ctx.font = '10px "Cascadia Mono", Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`open ${openThreshold.toFixed(2)}`, 5, Math.max(11, yOpen - 3));
+    ctx.fillText(`close ${closeThreshold.toFixed(2)}`, 5, Math.min(h - 3, yClose + 10));
 
     if (this.earBuffer.length < 2) {
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
-      ctx.font = '11px system-ui, sans-serif';
-      ctx.fillText('Waiting for live EAR signal...', w / 2 - 70, h / 2 + 4);
+      ctx.fillStyle = palette.muted;
+      ctx.font = '11px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Waiting for live EAR signal...', w / 2, h / 2 + 4);
+      ctx.textAlign = 'left';
       return;
     }
 
-    // EAR trace
-    ctx.strokeStyle = closed ? '#22c55e' : '#38bdf8';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
     const dx = w / (this.maxEarPoints - 1);
     const startX = w - (this.earBuffer.length - 1) * dx;
+
+    // Subtle trace fill below EAR curve
+    ctx.beginPath();
+    this.earBuffer.forEach((v, idx) => {
+      const x = startX + idx * dx;
+      const y = toY(v);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.lineTo(w, h);
+    ctx.lineTo(startX, h);
+    ctx.closePath();
+    ctx.fillStyle = palette.earFill;
+    ctx.fill();
+
+    // Crisp EAR waveform stroke
+    ctx.strokeStyle = closed ? palette.earClosed : palette.earTrace;
+    ctx.lineWidth = 1.8;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
     this.earBuffer.forEach((v, idx) => {
       const x = startX + idx * dx;
       const y = toY(v);
@@ -122,24 +203,26 @@ export class BioHudRenderer {
   }
 
   drawBreathing({ status = 'FACE_ONLY_MODE', rate = null } = {}) {
-    const prep = this._prepCanvas(this.breathingCanvas);
+    const palette = getHudPalette();
+    const prep = this._prepCanvas(this.breathingCanvas, palette);
     if (!prep) return;
     const { ctx, w, h } = prep;
 
     if (status !== 'READY' || this.breathBuffer.length < 2) {
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.8)';
-      ctx.font = '11px system-ui, sans-serif';
+      ctx.fillStyle = palette.muted;
+      ctx.font = '11px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
       const msg =
         status === 'FACE_ONLY_MODE'
-          ? 'Face-Only Mode (Relaxed Posture — excluded from Comfort Pace)'
+          ? 'Face-only mode — excluded from Comfort Pace'
           : status === 'NO_FACE'
-            ? 'No face / chest signal detected'
-            : 'Warming up chest breathing wave (~60s)... excluded until READY';
-      ctx.fillText(msg, 10, h / 2 + 4);
+            ? 'No face or chest signal detected'
+            : 'Warming up breathing wave (~60s)...';
+      ctx.fillText(msg, w / 2, h / 2 + 4);
+      ctx.textAlign = 'left';
       return;
     }
 
-    // Dynamic vertical scaling around buffer min/max
     let lo = Infinity;
     let hi = -Infinity;
     for (const v of this.breathBuffer) {
@@ -150,8 +233,9 @@ export class BioHudRenderer {
     const pad = span * 0.15;
     const toY = (v) => h - ((v - (lo - pad)) / (span + pad * 2)) * (h - 10) - 5;
 
-    ctx.strokeStyle = '#34d399';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = palette.breathTrace;
+    ctx.lineWidth = 1.8;
+    ctx.lineJoin = 'round';
     ctx.beginPath();
     const dx = w / (this.maxBreathPoints - 1);
     const startX = w - (this.breathBuffer.length - 1) * dx;
@@ -164,8 +248,9 @@ export class BioHudRenderer {
     ctx.stroke();
 
     if (typeof rate === 'number') {
-      ctx.fillStyle = '#a7f3d0';
-      ctx.font = '10px Consolas, monospace';
+      ctx.fillStyle = palette.breathRate;
+      ctx.font = '10px "Cascadia Mono", Consolas, monospace';
+      ctx.textAlign = 'left';
       ctx.fillText(`${rate.toFixed(1)} br/min`, 6, 13);
     }
   }
