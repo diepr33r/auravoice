@@ -24,8 +24,8 @@
         </div>
         <h1>Camera Consent &amp; Data Handling</h1>
         <p class="consent-lead">
-          AuraVoice uses your webcam to turn deliberate long blinks into spoken words with fatigue-aware Comfort Pace.
-          <strong>Your camera stays completely off until you explicitly agree below.</strong>
+          Camera starts completely OFF. Standard start enables the camera only after you click <strong>I Agree</strong>.
+          Optional 2-step <strong>Caregiver Arm</strong> lets a helper temporarily enable the camera solely to capture a 0.6s blink confirmation before starting the session.
         </p>
       </div>
 
@@ -36,7 +36,7 @@
           </div>
           <div>
             <h2>Signals Read</h2>
-            <p>Reads 478 facial landmarks (eye-openness long-blink selection) and facial expressions (expressive voice tone). Optional breathing &amp; pulse signals can be enabled in Full Vitals mode.</p>
+            <p>All signals (478 face landmarks, facial expressions, and optional breathing/pulse/HRV in Full Vitals mode) come from a single local <code>@smartspectra/node-sdk</code> pipeline — no external vision library or cloud AI.</p>
           </div>
         </div>
         <div class="privacy-item">
@@ -117,7 +117,7 @@
       <div id="consentError" class="alert-banner hidden" role="alert"></div>
 
       <footer class="consent-footer">
-        <span>AuraVoice is an everyday communication aid — not a medical or diagnostic device.</span>
+        <span>Everyday communication aid · Not a medical or diagnostic device · Not an emergency alarm.</span>
         <span id="sdkVersionBadge">SmartSpectra SDK</span>
       </footer>
     </div>
@@ -142,7 +142,7 @@
       </div>
 
       <div class="top-controls">
-        <button id="paceModeBtn" class="btn btn-comfort" aria-pressed="true" title="Toggle Fatigue-Aware Comfort Pace vs Fixed Pace lock">
+        <button id="paceModeBtn" class="btn btn-comfort" aria-pressed="true" title="Toggle Selection-Difficulty Comfort Pace vs Fixed Pace lock">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Comfort Pace</span>
         </button>
@@ -154,9 +154,13 @@
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v6.5L4.8 19a2 2 0 0 0 1.7 3h11a2 2 0 0 0 1.7-3L14 9.5V3"/><path d="M8.5 14h7"/></svg>
           <span>Test Mode</span>
         </button>
-        <button id="toggleHudBtn" class="btn btn-outline active-toggle" aria-pressed="true" title="Show or hide Explainable Live Bio-HUD sidebar">
+        <button id="toggleHudBtn" class="btn btn-outline" aria-pressed="false" title="Show or hide Explainable Live Bio-HUD sidebar (off by default for Focus View)">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Bio-HUD</span>
+        </button>
+        <button id="guideBtn" class="btn btn-outline" title="Open 4-step Quick Guide for users and caregivers">
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>Guide</span>
         </button>
         <button id="settingsBtn" class="btn btn-outline" title="Open Settings, Accessibility themes, and Caregiver Custom Board">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>
@@ -182,7 +186,7 @@
         </span>
         <div>
           <div class="help-alert-title">Help call active — "I need help!"</div>
-          <div class="help-alert-sub">Attention requested by user via AuraVoice</div>
+          <div class="help-alert-sub">Room attention chime only — not a medical emergency or clinical nurse-call alarm.</div>
         </div>
       </div>
       <div class="help-alert-actions">
@@ -246,8 +250,8 @@
       <div id="boardTabs" class="board-tabs" role="tablist"></div>
 
       <div class="board-bar-right">
-        <div class="tone-override-group" role="group" aria-label="Voice tone override">
-          <span class="group-label">Tone</span>
+        <div class="tone-override-group" role="group" aria-label="Optional voice tone cue">
+          <span class="group-label">Tone cue</span>
           <button class="tone-pill active" data-tone-override="auto" aria-pressed="true" title="Detect from 1s facial expression before blink">Auto</button>
           <button class="tone-pill" data-tone-override="warm" aria-pressed="false" title="Manual override: Warm">
             <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
@@ -320,18 +324,18 @@
         </section>
       </div>
 
-      <!-- EXPLAINABLE LIVE BIO-HUD RIGHT SIDEBAR -->
-      <aside id="bioHudPanel" class="bio-hud-sidebar" aria-label="Explainable Live Bio-HUD">
+      <!-- EXPLAINABLE LIVE BIO-HUD RIGHT SIDEBAR (OFF BY DEFAULT FOR FOCUS VIEW) -->
+      <aside id="bioHudPanel" class="bio-hud-sidebar hidden" aria-label="Explainable Live Bio-HUD">
         <div class="hud-sidebar-header">
           <span class="hud-title">
             <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
             <span>Live Bio-HUD</span>
           </span>
-          <span id="hudModeLabel" class="hud-mode-label">Fatigue-Aware Pacing</span>
+          <span id="hudModeLabel" class="hud-mode-label">Selection-Difficulty Pacing</span>
         </div>
 
         <div id="comfortExplainText" class="explain-box">
-          Comfort Pace warming up · Scan 1.6s · Long-blink 0.60s
+          Comfort Pace warming up · Scan 1.6s · Hold 0.60s
         </div>
 
         <div class="readiness-badges-grid" id="readinessBadges">
@@ -387,8 +391,8 @@
             <kbd>P</kbd>
           </button>
           <span class="sim-sep" aria-hidden="true"></span>
-          <span class="sim-sub-label">Fatigue</span>
-          <button class="btn btn-xs sim-fatigue active" data-fatigue="fresh">Fresh</button>
+          <span class="sim-sub-label">Blink shift</span>
+          <button class="btn btn-xs sim-fatigue active" data-fatigue="fresh">Baseline</button>
           <button class="btn btn-xs sim-fatigue" data-fatigue="mild">Mild</button>
           <button class="btn btn-xs sim-fatigue" data-fatigue="high">High</button>
           <span class="sim-sep" aria-hidden="true"></span>
@@ -481,7 +485,7 @@
           <label>
             Pacing mode
             <select id="testSetupMode">
-              <option value="comfort">Comfort Pace (Fatigue-Aware)</option>
+              <option value="comfort">Comfort Pace (Selection-Difficulty Pacing)</option>
               <option value="fixed">Fixed Pace (Control Baseline)</option>
             </select>
           </label>
@@ -496,8 +500,8 @@
           <label>
             Condition
             <select id="testSetupCondition">
-              <option value="fresh">Fresh (Rested eyes)</option>
-              <option value="fatigued">Fatigued (After 20–30 min use)</option>
+              <option value="fresh">Fresh (Start of session)</option>
+              <option value="extended">Extended Session (Post-25m)</option>
             </select>
           </label>
           <button id="startTestRunBtn" class="btn btn-primary">
@@ -513,6 +517,12 @@
               <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span>Export CSV</span>
             </button>
+          </div>
+          <div id="abMetricsStrip" class="ab-kpi-strip" aria-label="Core benchmark metrics">
+            <div class="ab-kpi-card"><span class="ab-kpi-label">Error rate</span><strong id="kpiErrorRate">--</strong></div>
+            <div class="ab-kpi-card"><span class="ab-kpi-label">Avg time to speak</span><strong id="kpiTimeToSpeak">--</strong></div>
+            <div class="ab-kpi-card"><span class="ab-kpi-label">Total undos</span><strong id="kpiTotalUndos">--</strong></div>
+            <div class="ab-kpi-card"><span class="ab-kpi-label">Pace adjustment rate</span><strong id="kpiPaceAdjRate">--</strong></div>
           </div>
           <div class="ab-charts-grid">
             <canvas id="chartErrorRate" width="260" height="170" role="img" aria-label="Error rate comparison chart between Fixed Pace and Comfort Pace"></canvas>
@@ -563,13 +573,13 @@
               <input id="setPauseMsSlider" type="range" min="2000" max="4000" step="200" value="3000" />
             </label>
             <label class="setting-field">
-              <span>TTS voice (Windows SpeechSynthesis)</span>
+              <span>TTS voice (100% local Windows SpeechSynthesis — no cloud audio)</span>
               <select id="voiceSelect"></select>
             </label>
             <label class="setting-field">
               <span>Pacing mode</span>
               <select id="setPaceModeSelect">
-                <option value="comfort">Comfort Pace (Fatigue-Aware Pacing)</option>
+                <option value="comfort">Comfort Pace (Selection-Difficulty Pacing)</option>
                 <option value="fixed">Fixed Pace (Manual Lock)</option>
               </select>
             </label>
@@ -616,6 +626,9 @@
             <p class="micro-note">
               Delete All Data permanently removes all local logs, personal baselines, Test Mode sessions, custom board edits, and CSV exports.
             </p>
+            <p class="micro-note">
+              Room attention chime (Call someone) is for nearby attention only — not a medical emergency or clinical nurse-call alarm.
+            </p>
           </div>
         </div>
 
@@ -632,6 +645,60 @@
             </div>
           </div>
           <div id="customBoardRows" class="custom-board-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         MODAL 4: 4-STEP QUICK GUIDE FOR USERS & CAREGIVERS
+         ========================================================= -->
+    <div id="guideModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guideModalTitle">
+      <div class="modal-card">
+        <div class="modal-header-row">
+          <div>
+            <div class="modal-eyebrow">Quick start · Users &amp; caregivers</div>
+            <h2 id="guideModalTitle">How to Use AuraVoice in 4 Steps</h2>
+          </div>
+          <button id="closeGuideBtn" class="btn btn-outline btn-sm">
+            <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            <span>Close</span>
+          </button>
+        </div>
+
+        <ol class="guide-steps">
+          <li class="guide-step">
+            <span class="guide-step-num" aria-hidden="true">1</span>
+            <div>
+              <strong>Sit facing the webcam</strong>
+              <p>Sit upright with your upper chest visible for <strong>Full Vitals Mode</strong> (face + breathing + pulse/HRV after ~60–75s warmup), or pick <strong>Relaxed Face-Only</strong> when reclined or wearing a blanket.</p>
+            </div>
+          </li>
+          <li class="guide-step">
+            <span class="guide-step-num" aria-hidden="true">2</span>
+            <div>
+              <strong>Run 60s Calibration</strong>
+              <p>Click <strong>Calibrate</strong> once to learn your personal open/closed eye thresholds and natural blink timing — helpful for dry eyes, glasses, or varying room lighting.</p>
+            </div>
+          </li>
+          <li class="guide-step">
+            <span class="guide-step-num" aria-hidden="true">3</span>
+            <div>
+              <strong>Hold eyes closed 0.6s to select · Natural blinks are ignored</strong>
+              <p>Wait for the teal frame to reach your tile, hold eyes closed ~0.6s until the ring fills, then open to speak locally. Lock <strong>Tone cue: Calm</strong> and <strong>Fixed Pace</strong> anytime if facial movement is limited.</p>
+            </div>
+          </li>
+          <li class="guide-step">
+            <span class="guide-step-num" aria-hidden="true">4</span>
+            <div>
+              <strong>Hold eyes closed 3s or press Space to pause</strong>
+              <p>Use <strong>Settings → Delete All Data</strong> anytime to erase all local logs and baselines. <strong>Call someone</strong> is a room attention chime only — not a medical emergency or clinical nurse-call alarm.</p>
+            </div>
+          </li>
+        </ol>
+
+        <div class="modal-actions">
+          <button id="guideOpenHudBtn" class="btn btn-outline btn-sm">Toggle Bio-HUD</button>
+          <button id="guideDoneBtn" class="btn btn-primary btn-sm">Got it</button>
         </div>
       </div>
     </div>

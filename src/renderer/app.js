@@ -1,6 +1,7 @@
 import {
   SpeechController,
   TONE_PROFILES,
+  isLocalVoice,
   playScanTick,
   playSelectChime,
   playPauseChime,
@@ -17,7 +18,11 @@ import {
 } from './icons.js';
 import { suggestWords, applyWordSuggestion } from '../board/wordPredictor.js';
 import { RowColScanner, buildSpellingRows } from '../board/rowColScanner.js';
-import { TestSessionRunner, compareFixedVsComfort } from '../testing/testSession.js';
+import {
+  TestSessionRunner,
+  compareFixedVsComfort,
+  formatConditionLabel,
+} from '../testing/testSession.js';
 
 const speech = new SpeechController();
 
@@ -37,7 +42,7 @@ const state = {
   helpAlertActive: false,
   paceMode: 'comfort',
   toneOverride: 'auto',
-  bioHudVisible: true,
+  bioHudVisible: false,
   effectiveScanMs: 1600,
   effectiveSelectMs: 600,
   baseBoards: [],
@@ -52,8 +57,10 @@ const state = {
   testSessions: [],
   activeTestRunner: null,
   latestTelemetry: {
+    metricsMode: 'face',
     scanIntervalMs: 1600,
     minSelectMs: 600,
+    comfortAdjusted: false,
     blinkRatePerMin: null,
     avgBlinkDurationMs: null,
   },
@@ -88,6 +95,7 @@ const el = {
   calibrateBtn: document.getElementById('calibrateBtn'),
   testModeBtn: document.getElementById('testModeBtn'),
   toggleHudBtn: document.getElementById('toggleHudBtn'),
+  guideBtn: document.getElementById('guideBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   pauseBtn: document.getElementById('pauseBtn'),
   recordBtn: document.getElementById('recordBtn'),
@@ -166,6 +174,10 @@ const el = {
   testSetupCondition: document.getElementById('testSetupCondition'),
   startTestRunBtn: document.getElementById('startTestRunBtn'),
   abSummaryHeadline: document.getElementById('abSummaryHeadline'),
+  kpiErrorRate: document.getElementById('kpiErrorRate'),
+  kpiTimeToSpeak: document.getElementById('kpiTimeToSpeak'),
+  kpiTotalUndos: document.getElementById('kpiTotalUndos'),
+  kpiPaceAdjRate: document.getElementById('kpiPaceAdjRate'),
   exportCsvBtn: document.getElementById('exportCsvBtn'),
   chartErrorRate: document.getElementById('chartErrorRate'),
   chartAvgTime: document.getElementById('chartAvgTime'),
@@ -191,6 +203,11 @@ const el = {
   customBoardRows: document.getElementById('customBoardRows'),
   resetCustomBoardBtn: document.getElementById('resetCustomBoardBtn'),
   saveCustomBoardBtn: document.getElementById('saveCustomBoardBtn'),
+
+  guideModal: document.getElementById('guideModal'),
+  closeGuideBtn: document.getElementById('closeGuideBtn'),
+  guideOpenHudBtn: document.getElementById('guideOpenHudBtn'),
+  guideDoneBtn: document.getElementById('guideDoneBtn'),
 
   toast: document.getElementById('toast'),
 };
@@ -410,7 +427,8 @@ function populateVoiceSelect(voices) {
   for (const v of voices) {
     const opt = document.createElement('option');
     opt.value = v.name;
-    opt.textContent = `${v.name} (${v.lang})`;
+    const locality = isLocalVoice(v) ? 'Local' : 'Remote';
+    opt.textContent = `${v.name} (${v.lang} · ${locality})`;
     el.voiceSelect.appendChild(opt);
     if (!matchedValue && v.name.toLowerCase().includes(preferred.toLowerCase())) {
       matchedValue = v.name;
@@ -703,6 +721,19 @@ function refreshTestSummaryUi() {
   el.abSummaryHeadline.textContent =
     `Saved sessions: ${comparison.sessionCounts.fixed} Fixed (${comparison.fixed.totalTrials} trials) · ${comparison.sessionCounts.comfort} Comfort (${comparison.comfort.totalTrials} trials)`;
 
+  const fmtPair = (fixedText, comfortText) => {
+    const f = comparison.fixed.totalTrials > 0 ? fixedText : '--';
+    const c = comparison.comfort.totalTrials > 0 ? comfortText : '--';
+    return `F ${f} / C ${c}`;
+  };
+  el.kpiErrorRate.textContent = fmtPair(`${comparison.fixed.errorRatePct}%`, `${comparison.comfort.errorRatePct}%`);
+  el.kpiTimeToSpeak.textContent = fmtPair(`${comparison.fixed.avgTimeToSpeakSec}s`, `${comparison.comfort.avgTimeToSpeakSec}s`);
+  el.kpiTotalUndos.textContent = fmtPair(`${comparison.fixed.totalUndos}`, `${comparison.comfort.totalUndos}`);
+  el.kpiPaceAdjRate.textContent =
+    comparison.comfort.totalTrials > 0
+      ? `${comparison.comfort.paceAdjustmentRatePct}% (${comparison.comfort.slowdownTriggers}/${comparison.comfort.totalTrials})`
+      : '--';
+
   renderComparisonCharts(
     {
       errorCanvas: el.chartErrorRate,
@@ -715,7 +746,7 @@ function refreshTestSummaryUi() {
   el.testHistoryList.innerHTML = '';
   if (state.testSessions.length === 0) {
     el.testHistoryList.innerHTML =
-      '<div class="micro-note">No completed test runs yet. Start a 10-trial check or 50-trial Phase 4 A/B run above.</div>';
+      '<div class="micro-note">No completed test runs yet. Start a 10-trial check or 25/50-trial Phase 4 ABBA block above.</div>';
     return;
   }
 
@@ -725,9 +756,16 @@ function refreshTestSummaryUi() {
     const dt = new Date(s.completedAtIso || s.startedAtIso).toLocaleString();
     const modeIcon = renderIcon(s.mode === 'comfort' ? 'activity' : 'lock', { size: 13 });
     const modeText = s.mode === 'comfort' ? 'Comfort' : 'Fixed';
+    const condLabel = formatConditionLabel(s.condition);
+    const metricsTag = s.metricsMode === 'all' ? 'Full Vitals' : 'Face-Only';
+    const avgSec = ((s.summary.avgSelectionTimeMs || 0) / 1000).toFixed(2);
+    const adjSuffix =
+      s.mode === 'comfort' && typeof s.summary.paceAdjustmentRatePct === 'number'
+        ? ` · Adj: <strong>${s.summary.paceAdjustmentRatePct}%</strong>`
+        : '';
     row.innerHTML = `
-      <span style="display:inline-flex;align-items:center;gap:6px;">${modeIcon}<strong>${modeText}</strong> · ${escapeHtml(s.condition)} · ${s.summary.totalTrials} trials</span>
-      <span>Err: <strong>${s.summary.errorRatePct}%</strong> · Avg: <strong>${s.summary.avgSelectionTimeMs}ms</strong> · Undos: <strong>${s.summary.totalUndos}</strong></span>
+      <span style="display:inline-flex;align-items:center;gap:6px;">${modeIcon}<strong>${modeText}</strong> · ${escapeHtml(condLabel)} · ${metricsTag} · ${s.summary.totalTrials} trials</span>
+      <span>Err: <strong>${s.summary.errorRatePct}%</strong> · Speak: <strong>${avgSec}s</strong> · Undos: <strong>${s.summary.totalUndos}</strong>${adjSuffix}</span>
       <span class="micro-note">${escapeHtml(dt)}</span>
     `;
     el.testHistoryList.appendChild(row);
@@ -755,6 +793,9 @@ async function startTestModeRun() {
   state.activeTestRunner = new TestSessionRunner({
     mode,
     condition,
+    metricsMode: state.settings?.metricsMode || state.latestTelemetry.metricsMode || 'face',
+    baseScanIntervalMs: state.settings?.scanIntervalMs || 1600,
+    baseMinSelectMs: state.settings?.detector?.minSelectMs || 600,
     totalTrials,
     candidateTiles: essentials.tiles,
   });
@@ -764,7 +805,7 @@ async function startTestModeRun() {
   updateActiveTestBanner();
   renderBoardTabs();
   renderPhraseGrid();
-  showToast(`Test Mode started: ${mode === 'comfort' ? 'Comfort Pace' : 'Fixed Pace'} · ${totalTrials} trials (${condition})`);
+  showToast(`Test Mode started: ${mode === 'comfort' ? 'Comfort Pace' : 'Fixed Pace'} · ${totalTrials} trials (${formatConditionLabel(condition)})`);
 }
 
 function updateActiveTestBanner() {
@@ -775,7 +816,7 @@ function updateActiveTestBanner() {
   }
   const currentNum = Math.min(runner.totalTrials, runner.trials.length + 1);
   el.testTrialCounter.textContent = `Trial ${currentNum} / ${runner.totalTrials}`;
-  el.testModeMetaPill.textContent = `${runner.mode === 'comfort' ? 'Comfort Pace' : 'Fixed Pace'} · ${runner.condition}`;
+  el.testModeMetaPill.textContent = `${runner.mode === 'comfort' ? 'Comfort Pace' : 'Fixed Pace'} · ${formatConditionLabel(runner.condition)}`;
   const tgt = runner.currentTarget;
   el.testTargetPhrase.textContent = tgt ? tgt.label : '--';
 
@@ -834,6 +875,24 @@ function openSettingsModal() {
 function closeSettingsModal() {
   el.settingsModal.classList.add('hidden');
   if (state.screen === 'workspace') el.settingsBtn.focus();
+}
+
+function openGuideModal() {
+  el.guideModal.classList.remove('hidden');
+  el.guideDoneBtn.focus();
+}
+
+function closeGuideModal() {
+  el.guideModal.classList.add('hidden');
+  if (state.screen === 'workspace') el.guideBtn.focus();
+}
+
+function hasAnyModalOpen() {
+  return (
+    !el.settingsModal.classList.contains('hidden') ||
+    !el.testModeModal.classList.contains('hidden') ||
+    !el.guideModal.classList.contains('hidden')
+  );
 }
 
 function syncSettingsControls() {
@@ -934,7 +993,7 @@ function startScanLoop() {
   const intervalMs = state.effectiveScanMs || state.settings?.scanIntervalMs || 1600;
   state.scanTimer = setInterval(() => {
     if (state.screen !== 'workspace' || state.paused || state.calibrating || state.mode === 'off') return;
-    if (!el.settingsModal.classList.contains('hidden') || !el.testModeModal.classList.contains('hidden')) return;
+    if (hasAnyModalOpen()) return;
     if (state.isEyeHeld) return;
 
     if (state.view === 'spelling') {
@@ -1149,6 +1208,7 @@ function applyComfortPaceSnapshot(pace) {
   state.effectiveSelectMs = pace.minSelectMs;
   state.latestTelemetry.scanIntervalMs = pace.scanIntervalMs;
   state.latestTelemetry.minSelectMs = pace.minSelectMs;
+  state.latestTelemetry.comfortAdjusted = Boolean(pace.comfortAdjusted);
 
   if (pace.scanIntervalMs !== state.effectiveScanMs) {
     state.effectiveScanMs = pace.scanIntervalMs;
@@ -1206,6 +1266,7 @@ async function returnToConsentScreen() {
   el.calibrationModal.classList.add('hidden');
   el.testModeModal.classList.add('hidden');
   el.settingsModal.classList.add('hidden');
+  el.guideModal.classList.add('hidden');
   el.consentScreen.classList.remove('hidden');
   showConsentError('');
 }
@@ -1294,12 +1355,14 @@ window.auraVoice.onSignalState((sig) => {
   el.earValue.textContent = earStr;
   if (state.calibrating) el.calLiveEar.textContent = earStr;
 
+  if (sig.metricsMode) state.latestTelemetry.metricsMode = sig.metricsMode;
   if (sig.comfortPace) applyComfortPaceSnapshot(sig.comfortPace);
   if (sig.blinkStats) {
     state.latestTelemetry.blinkRatePerMin = sig.blinkStats.blinkRatePerMin;
     state.latestTelemetry.avgBlinkDurationMs = sig.blinkStats.avgBlinkDurationMs;
   }
 
+  // Skip 30 Hz Bio-HUD Canvas rendering & DOM writes when hidden (Focus View CPU savings)
   if (state.bioHudVisible) {
     bioHud.pushSample(sig);
     updateReadinessBadges(sig.readiness, sig.liveTone);
@@ -1353,7 +1416,7 @@ window.auraVoice.onDetectorEvent((ev) => {
   }
 
   if (state.screen !== 'workspace' || state.calibrating) return;
-  if (!el.settingsModal.classList.contains('hidden') || !el.testModeModal.classList.contains('hidden')) return;
+  if (hasAnyModalOpen()) return;
 
   if (ev.type === 'pause_toggle') {
     state.paused = Boolean(ev.paused);
@@ -1479,9 +1542,21 @@ el.exportCsvBtn.addEventListener('click', async () => {
 el.settingsBtn.addEventListener('click', openSettingsModal);
 el.closeSettingsBtn.addEventListener('click', closeSettingsModal);
 
+el.guideBtn.addEventListener('click', openGuideModal);
+el.closeGuideBtn.addEventListener('click', closeGuideModal);
+el.guideDoneBtn.addEventListener('click', closeGuideModal);
+el.guideOpenHudBtn.addEventListener('click', async () => {
+  state.bioHudVisible = !state.bioHudVisible;
+  updateBioHudVisibility();
+  if (state.bioHudVisible) bioHud.redraw();
+  await window.auraVoice.updateSettings({ bioHudVisible: state.bioHudVisible });
+  closeGuideModal();
+});
+
 el.toggleHudBtn.addEventListener('click', async () => {
   state.bioHudVisible = !state.bioHudVisible;
   updateBioHudVisibility();
+  if (state.bioHudVisible) bioHud.redraw();
   await window.auraVoice.updateSettings({ bioHudVisible: state.bioHudVisible });
 });
 
@@ -1699,7 +1774,7 @@ document.querySelectorAll('.sim-fatigue').forEach((btn) => {
     document.querySelectorAll('.sim-fatigue').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     await window.auraVoice.mockSetFatigue(level);
-    showToast(`Mock eye fatigue set to: ${level}`);
+    showToast(`Mock blink-timing shift set to: ${level}`);
   });
 });
 
@@ -1729,6 +1804,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!el.settingsModal.classList.contains('hidden')) closeSettingsModal();
     if (!el.testModeModal.classList.contains('hidden')) closeTestModeModal();
+    if (!el.guideModal.classList.contains('hidden')) closeGuideModal();
     if (state.helpAlertActive) dismissHelpAlert();
     return;
   }
@@ -1800,7 +1876,7 @@ async function bootstrap() {
   state.activeBoardId = info.settings?.activeBoardId || 'essentials';
   state.paceMode = info.settings?.paceMode || 'comfort';
   state.toneOverride = info.settings?.toneOverride || 'auto';
-  state.bioHudVisible = info.settings?.bioHudVisible !== false;
+  state.bioHudVisible = Boolean(info.settings?.bioHudVisible);
   state.recentPhrases = info.recentPhrases || [];
   state.testSessions = info.testSessions || [];
 

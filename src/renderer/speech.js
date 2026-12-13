@@ -87,6 +87,33 @@ export function formatTextForTone(text, tone) {
   return trimmed;
 }
 
+/**
+ * Check whether a Web Speech API voice runs 100% locally on the device
+ * (no text sent to cloud speech synthesis services).
+ */
+export function isLocalVoice(voice) {
+  return Boolean(voice && voice.localService === true);
+}
+
+/**
+ * Sort voices strictly preferring local on-device voices (`localService === true`),
+ * then Microsoft Zira / English voices.
+ */
+export function sortPreferredLocalVoices(list = []) {
+  return [...list].sort((a, b) => {
+    const aLocal = isLocalVoice(a) ? 0 : 1;
+    const bLocal = isLocalVoice(b) ? 0 : 1;
+    if (aLocal !== bLocal) return aLocal - bLocal;
+    const aZira = String(a.name || '').toLowerCase().includes('zira') ? 0 : 1;
+    const bZira = String(b.name || '').toLowerCase().includes('zira') ? 0 : 1;
+    if (aZira !== bZira) return aZira - bZira;
+    const aEn = String(a.lang || '').toLowerCase().startsWith('en') ? 0 : 1;
+    const bEn = String(b.lang || '').toLowerCase().startsWith('en') ? 0 : 1;
+    if (aEn !== bEn) return aEn - bEn;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+}
+
 export class SpeechController {
   constructor() {
     this.voices = [];
@@ -102,15 +129,9 @@ export class SpeechController {
   refreshVoices() {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
     const list = window.speechSynthesis.getVoices() || [];
-    this.voices = [...list].sort((a, b) => {
-      const aZira = a.name.toLowerCase().includes('zira') ? 0 : 1;
-      const bZira = b.name.toLowerCase().includes('zira') ? 0 : 1;
-      if (aZira !== bZira) return aZira - bZira;
-      const aEn = (a.lang || '').toLowerCase().startsWith('en') ? 0 : 1;
-      const bEn = (b.lang || '').toLowerCase().startsWith('en') ? 0 : 1;
-      if (aEn !== bEn) return aEn - bEn;
-      return a.name.localeCompare(b.name);
-    });
+    const localOnly = list.filter((v) => isLocalVoice(v));
+    // Strictly prefer local on-device voices so spoken phrases stay 100% offline.
+    this.voices = sortPreferredLocalVoices(localOnly.length > 0 ? localOnly : list);
 
     if (typeof this.onVoicesUpdated === 'function') {
       this.onVoicesUpdated(this.voices);
@@ -123,17 +144,19 @@ export class SpeechController {
   }
 
   resolveVoice(voiceName) {
+    const localPool = this.voices.filter((v) => isLocalVoice(v));
+    const pool = localPool.length > 0 ? localPool : this.voices;
     const target = (voiceName || this.preferredVoiceName || '').toLowerCase();
     if (target) {
-      const exact = this.voices.find((v) => v.name.toLowerCase() === target);
+      const exact = pool.find((v) => v.name.toLowerCase() === target);
       if (exact) return exact;
-      const partial = this.voices.find((v) => v.name.toLowerCase().includes(target));
+      const partial = pool.find((v) => v.name.toLowerCase().includes(target));
       if (partial) return partial;
     }
     return (
-      this.voices.find((v) => v.name.toLowerCase().includes('zira')) ||
-      this.voices.find((v) => (v.lang || '').toLowerCase().startsWith('en')) ||
-      this.voices[0] ||
+      pool.find((v) => v.name.toLowerCase().includes('zira')) ||
+      pool.find((v) => (v.lang || '').toLowerCase().startsWith('en')) ||
+      pool[0] ||
       null
     );
   }

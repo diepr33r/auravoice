@@ -49,6 +49,10 @@ export async function loadRecordingFrames(filePath) {
   let latestSdkBlink = false;
   let latestSdkTalk = false;
   let latestExpressions = null;
+  let latestBreathingTrace = null;
+  let latestBreathingRate = null;
+  let latestPulseRate = null;
+  let latestHrv = null;
 
   for await (const line of rl) {
     if (!line.trim()) continue;
@@ -71,11 +75,55 @@ export async function loadRecordingFrames(filePath) {
         sdkBlinking: Boolean(rec.sdkBlinking),
         sdkTalking: Boolean(rec.sdkTalking),
         expressions: rec.expressions ?? null,
+        breathingTrace: rec.breathingTrace ?? null,
+        breathingRate: rec.breathingRate ?? null,
+        pulseRate: rec.pulseRate ?? null,
+        hrv: rec.hrv ?? null,
+        metricsMode: rec.metricsMode ?? null,
       });
       continue;
     }
 
-    if (rec.type !== 'metrics' || !rec.face) continue;
+    if (rec.type !== 'metrics') continue;
+
+    if (rec.breathing) {
+      if (Array.isArray(rec.breathing.upperTrace) && rec.breathing.upperTrace.length > 0) {
+        const t = rec.breathing.upperTrace[rec.breathing.upperTrace.length - 1];
+        latestBreathingTrace = {
+          value: Number(t.value ?? 0),
+          stable: Boolean(t.stable),
+        };
+      }
+      if (Array.isArray(rec.breathing.rate) && rec.breathing.rate.length > 0) {
+        const r = rec.breathing.rate[rec.breathing.rate.length - 1];
+        latestBreathingRate = {
+          value: Number(r.value ?? 0),
+          stable: Boolean(r.stable),
+          confidence: Number(r.confidence ?? 0),
+        };
+      }
+    }
+
+    if (rec.cardio) {
+      if (Array.isArray(rec.cardio.pulseRate) && rec.cardio.pulseRate.length > 0) {
+        const p = rec.cardio.pulseRate[rec.cardio.pulseRate.length - 1];
+        latestPulseRate = {
+          value: Number(p.value ?? 0),
+          stable: Boolean(p.stable),
+          confidence: Number(p.confidence ?? 0),
+        };
+      }
+      if (Array.isArray(rec.cardio.hrv) && rec.cardio.hrv.length > 0) {
+        const h = rec.cardio.hrv[rec.cardio.hrv.length - 1];
+        latestHrv = {
+          rmssd: Number(h.rmssd ?? h.value ?? 0),
+          stable: Boolean(h.stable),
+          confidence: Number(h.confidence ?? 0),
+        };
+      }
+    }
+
+    if (!rec.face) continue;
 
     if (Array.isArray(rec.face.blinking) && rec.face.blinking.length > 0) {
       latestSdkBlink = Boolean(rec.face.blinking[rec.face.blinking.length - 1].detected);
@@ -112,6 +160,10 @@ export async function loadRecordingFrames(filePath) {
           sdkBlinking: latestSdkBlink,
           sdkTalking: latestSdkTalk,
           expressions: latestExpressions,
+          breathingTrace: latestBreathingTrace,
+          breathingRate: latestBreathingRate,
+          pulseRate: latestPulseRate,
+          hrv: latestHrv,
         });
       }
     }

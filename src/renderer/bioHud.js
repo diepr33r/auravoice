@@ -98,7 +98,7 @@ export class BioHudRenderer {
   }
 
   _prepCanvas(canvas, palette) {
-    if (!canvas) return null;
+    if (!canvas || canvas.offsetParent === null) return null;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(160, Math.round(rect.width || canvas.width));

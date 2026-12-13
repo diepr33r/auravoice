@@ -210,7 +210,7 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
   source.on('frame', (frame) => {
     const tsMs = frame.timestampMs || Date.now();
     if (recorder.isRecording) {
-      recorder.recordFrame(frame);
+      recorder.recordFrame({ ...frame, metricsMode: activeMetricsMode });
     }
 
     // 1. Feed readiness, expression buffer, blink timer, and breathing wave detector.
@@ -318,6 +318,7 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
       const statsSnap = blinkStats.getStats(tsMs);
       sendToRenderer('auravoice:signal-state', {
         mode,
+        metricsMode: activeMetricsMode,
         paused: isPaused,
         calibrating: calibration.isActive,
         ear: frame.ear,
@@ -679,7 +680,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 700,
     show: true,
-    backgroundColor: '#0b1220',
+    backgroundColor: '#121211',
     title: 'AuraVoice — Hands-Free Communication Aid',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

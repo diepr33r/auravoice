@@ -1452,6 +1452,27 @@ body.theme-high-contrast .tile.scan-active {
 
 .ab-charts-section { margin-bottom: 16px; }
 .ab-charts-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 0.88rem; }
+.ab-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+@media (max-width: 720px) {
+  .ab-kpi-strip { grid-template-columns: repeat(2, 1fr); }
+}
+.ab-kpi-card {
+  background: var(--surface-deep);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.ab-kpi-label { font-size: 0.72rem; color: var(--text-muted); }
+.ab-kpi-card strong { font-size: 0.86rem; font-weight: 500; color: var(--text); font-family: var(--font-mono); }
 .ab-charts-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .ab-charts-grid canvas {
   width: 100%;
@@ -1523,6 +1544,43 @@ body.theme-high-contrast .tile.scan-active {
 .custom-tile-top input.cb-emoji { width: 44px; text-align: center; height: 28px; padding: 0 4px; }
 .custom-tile-top input.cb-label { flex: 1; min-width: 0; height: 28px; }
 .custom-tile-editor input.cb-speak { width: 100%; height: 28px; font-size: 0.78rem; }
+
+/* Quick Guide Modal (4-step list) */
+.guide-steps {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--surface-deep);
+  border: 1px solid var(--border);
+}
+.guide-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--surface-raised);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.guide-step strong { color: var(--text); font-weight: 500; font-size: 0.9rem; }
+.guide-step p { margin: 4px 0 0; font-size: 0.82rem; color: var(--text-secondary); }
 
 /* Toast (positioned above footer so privacy status is never obscured) */
 .toast {

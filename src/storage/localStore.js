@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   metricsMode: 'face',
   paceMode: 'comfort',   // 'comfort' | 'fixed'
   toneOverride: 'auto',  // 'auto' | 'warm' | 'curious' | 'calm'
-  bioHudVisible: true,
+  bioHudVisible: false,  // Default Focus View: hide peripheral waveforms until toggled on
   highContrast: false,
   fontSize: 'normal',    // 'normal' | 'large' | 'xlarge'
   activeBoardId: 'essentials',

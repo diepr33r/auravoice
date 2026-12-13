@@ -80,19 +80,21 @@ test('ComfortPaceEngine strictly excludes non-ready signals and keeps outputs st
   assert.ok(out.excludedSignals.includes('hrv'));
 });
 
-test('ComfortPaceEngine smoothly slows scanIntervalMs and raises minSelectMs under eye fatigue with hysteresis', () => {
+test('ComfortPaceEngine smoothly slows scanIntervalMs and bounds minSelectMs <= 800ms with non-medical vocabulary', () => {
   const pace = new ComfortPaceEngine({
     mode: 'comfort',
     baseScanIntervalMs: 1600,
     maxScanIntervalMs: 3000,
     baseMinSelectMs: 600,
-    maxSelectCeilingMs: 1000,
     emaAlpha: 0.25,
     scanHysteresisMs: 80,
-    selectHysteresisMs: 35,
+    selectHysteresisMs: 25,
   });
 
-  const fatiguedInputs = {
+  // Verify ergonomic 800ms hold ceiling default (leaves >= 2200ms margin below 3000ms pause)
+  assert.equal(pace.config.maxSelectCeilingMs, 800);
+
+  const shiftInputs = {
     blinkStats: {
       rateReady: true,
       durationReady: true,
@@ -100,7 +102,7 @@ test('ComfortPaceEngine smoothly slows scanIntervalMs and raises minSelectMs und
       avgBlinkDurationMs: 360,
       rateDeltaPct: 75,
       durationDeltaPct: 64,
-      recentUndoCount: 1,
+      recentUndoCount: 2,
     },
     readiness: {
       breathing: { ready: false },
@@ -110,28 +112,33 @@ test('ComfortPaceEngine smoothly slows scanIntervalMs and raises minSelectMs und
   };
 
   // Evaluate repeatedly to verify smooth EMA ramp rather than an instant jump to max
-  const first = pace.evaluate(fatiguedInputs);
+  const first = pace.evaluate(shiftInputs);
   assert.ok(first.scanIntervalMs < 2400, 'First EMA tick should ramp smoothly, not jump to ceiling');
 
   let latest = first;
   for (let i = 0; i < 12; i += 1) {
-    latest = pace.evaluate(fatiguedInputs);
+    latest = pace.evaluate(shiftInputs);
   }
 
   assert.ok(latest.scanIntervalMs >= 2200 && latest.scanIntervalMs <= 3000);
-  assert.ok(latest.minSelectMs >= 780 && latest.minSelectMs <= 1000);
+  assert.ok(latest.minSelectMs >= 700 && latest.minSelectMs <= 800);
+  assert.equal(latest.comfortAdjusted, true);
   assert.ok(latest.activeSignals.includes('blink_duration'));
   assert.ok(latest.activeSignals.includes('blink_rate'));
   assert.ok(latest.activeSignals.includes('recent_undo'));
   assert.match(latest.explanation, /Comfort Pace active/);
-  // Verify safe non-medical vocabulary
-  assert.doesNotMatch(latest.explanation.toLowerCase(), /stress|diagnos|patient|medical/);
+  assert.match(latest.explanation, /blink-timing shift/);
+  // Verify strict non-medical vocabulary
+  assert.doesNotMatch(
+    latest.explanation.toLowerCase(),
+    /stress|diagnos|patient|medical|fatigue detection|health status|abnormal/
+  );
 
   // Tiny jitter within hysteresis deadband must NOT oscillate outputs
   const prevScan = latest.scanIntervalMs;
   const jittered = pace.evaluate({
-    ...fatiguedInputs,
-    blinkStats: { ...fatiguedInputs.blinkStats, durationDeltaPct: 62, rateDeltaPct: 73 },
+    ...shiftInputs,
+    blinkStats: { ...shiftInputs.blinkStats, durationDeltaPct: 62, rateDeltaPct: 73 },
   });
   assert.equal(jittered.scanIntervalMs, prevScan);
 });

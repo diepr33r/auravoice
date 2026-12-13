@@ -1,8 +1,9 @@
 /**
  * F9 — Self-Scoring Test Mode Engine, A/B Comparison Aggregator, and RFC-4180 CSV Exporter.
  *
- * Designed directly for Phase 4 controlled A/B validation:
- *   Fixed Pace vs Comfort Pace × Fresh vs Fatigued conditions × 10 / 25 / 50 trials.
+ * Designed directly for Phase 4 controlled N=1 ABBA validation:
+ *   Fixed Pace vs Comfort Pace × Fresh vs Extended Session (Post-25m) × 10 / 25 / 50 trials.
+ *   Captures metricsMode ('face' | 'all') and comfortAdjusted (boolean) for ablation & false-slowdown analysis.
  */
 
 export const CSV_COLUMNS = Object.freeze([
@@ -10,6 +11,7 @@ export const CSV_COLUMNS = Object.freeze([
   'trialIndex',
   'mode',
   'condition',
+  'metricsMode',
   'targetPhrase',
   'selectedPhrase',
   'correct',
@@ -17,13 +19,30 @@ export const CSV_COLUMNS = Object.freeze([
   'undoCount',
   'scanIntervalMs',
   'minSelectMs',
+  'comfortAdjusted',
   'blinkRatePerMin',
   'avgBlinkDurationMs',
   'timestamp',
 ]);
 
 /**
- * Compute aggregate accuracy, latency, and undo metrics over a list of trials.
+ * Normalize condition tags while maintaining backward compatibility with legacy 'fatigued' logs.
+ * Canonical values: 'fresh' | 'extended'
+ */
+export function normalizeCondition(condition) {
+  const c = String(condition || '').trim().toLowerCase();
+  if (c === 'extended' || c === 'fatigued' || c === 'post25m' || c === 'extended_session') {
+    return 'extended';
+  }
+  return 'fresh';
+}
+
+export function formatConditionLabel(condition) {
+  return normalizeCondition(condition) === 'extended' ? 'Extended Session (Post-25m)' : 'Fresh';
+}
+
+/**
+ * Compute aggregate accuracy, time-to-speak, undo, and pace-adjustment metrics over a list of trials.
  */
 export function summarizeTrials(trials = []) {
   const totalTrials = trials.length;
@@ -35,24 +54,31 @@ export function summarizeTrials(trials = []) {
       errorRatePct: 0,
       accuracyPct: 0,
       avgSelectionTimeMs: 0,
+      avgTimeToSpeakSec: 0,
       totalUndos: 0,
+      slowdownTriggers: 0,
+      paceAdjustmentRatePct: 0,
     };
   }
 
   let correctCount = 0;
   let totalTimeMs = 0;
   let totalUndos = 0;
+  let slowdownTriggers = 0;
 
   for (const t of trials) {
     if (t.correct) correctCount += 1;
     totalTimeMs += Number(t.selectionTimeMs) || 0;
     totalUndos += Number(t.undoCount) || 0;
+    if (t.comfortAdjusted === true) slowdownTriggers += 1;
   }
 
   const errorCount = totalTrials - correctCount;
   const errorRatePct = Number(((errorCount / totalTrials) * 100).toFixed(1));
   const accuracyPct = Number(((correctCount / totalTrials) * 100).toFixed(1));
   const avgSelectionTimeMs = Math.round(totalTimeMs / totalTrials);
+  const avgTimeToSpeakSec = Number((avgSelectionTimeMs / 1000).toFixed(2));
+  const paceAdjustmentRatePct = Number(((slowdownTriggers / totalTrials) * 100).toFixed(1));
 
   return {
     totalTrials,
@@ -61,13 +87,16 @@ export function summarizeTrials(trials = []) {
     errorRatePct,
     accuracyPct,
     avgSelectionTimeMs,
+    avgTimeToSpeakSec,
     totalUndos,
+    slowdownTriggers,
+    paceAdjustmentRatePct,
   };
 }
 
 /**
  * Aggregate saved Test Mode sessions into a Fixed Pace vs Comfort Pace A/B summary
- * for the Canvas comparison charts.
+ * for the Canvas comparison charts and headline readout.
  */
 export function compareFixedVsComfort(sessions = []) {
   const fixedTrials = [];
@@ -107,10 +136,18 @@ export function exportTrialsToCsv(sessionsOrTrials = []) {
   for (const item of sessionsOrTrials) {
     if (item && Array.isArray(item.trials)) {
       for (const trial of item.trials) {
-        rows.push({ sessionId: item.id || '', ...trial });
+        rows.push({
+          sessionId: item.id || '',
+          metricsMode: item.metricsMode || trial.metricsMode || 'face',
+          ...trial,
+        });
       }
     } else if (item && typeof item === 'object') {
-      rows.push({ sessionId: item.sessionId || '', ...item });
+      rows.push({
+        sessionId: item.sessionId || '',
+        metricsMode: item.metricsMode || 'face',
+        ...item,
+      });
     }
   }
 
@@ -128,13 +165,19 @@ export class TestSessionRunner {
   constructor({
     mode = 'comfort',
     condition = 'fresh',
+    metricsMode = 'face',
+    baseScanIntervalMs = 1600,
+    baseMinSelectMs = 600,
     totalTrials = 10,
     candidateTiles = [],
     rng = Math.random,
   } = {}) {
     this.id = `test_${Date.now()}`;
     this.mode = mode === 'fixed' ? 'fixed' : 'comfort';
-    this.condition = condition === 'fatigued' ? 'fatigued' : 'fresh';
+    this.condition = normalizeCondition(condition);
+    this.metricsMode = metricsMode === 'all' ? 'all' : 'face';
+    this.baseScanIntervalMs = Number(baseScanIntervalMs) || 1600;
+    this.baseMinSelectMs = Number(baseMinSelectMs) || 600;
     this.totalTrials = Math.max(1, Number(totalTrials) || 10);
     // Only pick speak/alert tiles as targets (exclude Spell & Back/Undo)
     this.candidateTiles = candidateTiles.filter(
@@ -186,17 +229,40 @@ export class TestSessionRunner {
     const selectionTimeMs = Math.max(0, Math.round(nowMs - this.trialStartedAtMs));
     const correct = selectedTile.id === this.currentTarget.id;
 
+    const scanIntervalMs = telemetry.scanIntervalMs ?? null;
+    const minSelectMs = telemetry.minSelectMs ?? null;
+    const effectiveMetricsMode =
+      telemetry.metricsMode === 'all' || telemetry.metricsMode === 'face'
+        ? telemetry.metricsMode
+        : this.metricsMode;
+
+    // Determine whether Comfort Pace actually deviated from the Fixed baseline on this trial.
+    let comfortAdjusted = false;
+    if (this.mode === 'comfort') {
+      if (typeof telemetry.comfortAdjusted === 'boolean') {
+        comfortAdjusted = telemetry.comfortAdjusted;
+      } else {
+        const scanShifted =
+          typeof scanIntervalMs === 'number' && Math.abs(scanIntervalMs - this.baseScanIntervalMs) >= 80;
+        const selectShifted =
+          typeof minSelectMs === 'number' && Math.abs(minSelectMs - this.baseMinSelectMs) >= 25;
+        comfortAdjusted = scanShifted || selectShifted;
+      }
+    }
+
     const trial = {
       trialIndex,
       mode: this.mode,
       condition: this.condition,
+      metricsMode: effectiveMetricsMode,
       targetPhrase: this.currentTarget.label,
       selectedPhrase: selectedTile.label,
       correct,
       selectionTimeMs,
       undoCount: this.undoCountThisTrial,
-      scanIntervalMs: telemetry.scanIntervalMs ?? null,
-      minSelectMs: telemetry.minSelectMs ?? null,
+      scanIntervalMs,
+      minSelectMs,
+      comfortAdjusted,
       blinkRatePerMin:
         typeof telemetry.blinkRatePerMin === 'number'
           ? Number(telemetry.blinkRatePerMin.toFixed(1))
@@ -238,6 +304,7 @@ export class TestSessionRunner {
       completedAtIso: this.completedAtIso || new Date().toISOString(),
       mode: this.mode,
       condition: this.condition,
+      metricsMode: this.metricsMode,
       totalTrials: this.totalTrials,
       trials: [...this.trials],
       summary: summarizeTrials(this.trials),

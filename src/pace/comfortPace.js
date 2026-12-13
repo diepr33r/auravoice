@@ -1,32 +1,32 @@
 /**
- * Comfort Pace Engine (F5 — Fatigue-Aware Pacing).
+ * Comfort Pace Engine (F5 — Selection-Difficulty Pacing).
  *
- * Explicit Signal-to-Parameter Mapping:
+ * Explicit Signal-to-Parameter Mapping (Single @smartspectra/node-sdk pipeline):
  * =========================================================================
- * FAST SIGNALS (Primary — act before accidental selections happen):
- *   1. Blink Duration vs F2 Baseline (blinkStats.durationDeltaPct)
- *      -> Directly increases `minSelectMs` (600ms -> 1000ms) so slower tired
- *         natural blinks do not cross the selection threshold, and slows
- *         `scanIntervalMs` (1200ms -> 3000ms).
- *   2. Blink Rate vs F2 Baseline (blinkStats.rateDeltaPct)
- *      -> Increases fatigue index -> smoothly slows `scanIntervalMs`.
- *   3. Recent Back / Undo Count (blinkStats.recentUndoCount, 120s window)
- *      -> Gently slows `scanIntervalMs` and adds a small safety margin to `minSelectMs`.
- *   4. Breathing Wave Irregularity (breathingIrregularity.irregularityScore)
+ * FAST PACING PROXIES (Primary — act before accidental selections happen):
+ *   1. Blink-Timing Shift vs F2 Baseline (blinkStats.durationDeltaPct)
+ *      -> Gently raises `minSelectMs` within a safe ergonomic ceiling
+ *         (600ms -> 800ms, preserving a >= 2200ms margin below the 3000ms
+ *         pause hold) and primarily slows `scanIntervalMs` (1200ms -> 3000ms).
+ *   2. Blink-Rate Shift vs F2 Baseline (blinkStats.rateDeltaPct)
+ *      -> Increases the pacing index -> smoothly slows `scanIntervalMs`.
+ *   3. Undo Cluster (blinkStats.recentUndoCount, 120s rolling window)
+ *      -> Slows `scanIntervalMs` and adds a modest safety margin to `minSelectMs`.
+ *   4. Breathing Steadiness (breathingIrregularity.irregularityScore)
  *      -> ONLY included when Full Vitals Mode is active AND breathing is READY;
  *         contributes to slowing `scanIntervalMs`.
  *
- * SLOW SIGNALS (Secondary — gradual Session Drift vs user's own session start):
- *   5. Breathing Rate Drift (ONLY when readiness.breathing.ready === true)
- *   6. Pulse Rate Drift     (ONLY when readiness.pulse.ready === true)
- *   7. HRV RMSSD Drift      (ONLY when readiness.hrv.ready === true)
- *      -> Combined into a bounded Session Drift factor (max weight 25%) that
- *         gently eases `scanIntervalMs` over long sessions; never triggers
- *         abrupt reactions and strictly excluded whenever not READY.
+ * SLOW PACING PROXIES (Secondary — gradual Session Drift vs user's session start):
+ *   5. Breathing Rate Session Drift (ONLY when readiness.breathing.ready === true)
+ *   6. Pulse Rate Session Drift     (ONLY when readiness.pulse.ready === true)
+ *   7. HRV RMSSD Session Drift      (ONLY when readiness.hrv.ready === true)
+ *      -> Combined into a bounded Session Drift factor (max weight 22%) that
+ *         gently eases `scanIntervalMs` over extended sessions; strictly
+ *         excluded whenever not READY (zero fabricated values).
  *
  * Non-medical positioning:
- *   This module performs fatigue-aware pacing for communication comfort only.
- *   It makes no medical, diagnostic, or clinical claims.
+ *   This module performs selection-difficulty pacing for hands-free
+ *   communication ergonomics only, and makes no medical or diagnostic claims.
  * =========================================================================
  */
 
@@ -37,10 +37,10 @@ export const DEFAULT_COMFORT_PACE_CONFIG = Object.freeze({
   maxScanIntervalMs: 3000,
   baseMinSelectMs: 600,
   minSelectFloorMs: 600,
-  maxSelectCeilingMs: 1000,
+  maxSelectCeilingMs: 800,
   emaAlpha: 0.25,
   scanHysteresisMs: 80,
-  selectHysteresisMs: 35,
+  selectHysteresisMs: 25,
 });
 
 function clamp(v, lo, hi) {
@@ -126,46 +126,49 @@ export class ComfortPaceEngine {
     if (cfg.mode === 'fixed') {
       this._currentScanMs = cfg.baseScanIntervalMs;
       this._currentSelectMs = cfg.baseMinSelectMs;
+      const scanSec = (this._currentScanMs / 1000).toFixed(1);
+      const selectSec = (this._currentSelectMs / 1000).toFixed(2);
       return {
         mode: 'fixed',
         scanIntervalMs: Math.round(this._currentScanMs),
         minSelectMs: Math.round(this._currentSelectMs),
+        comfortAdjusted: false,
         comfortIndex: 0,
         activeSignals: [],
         excludedSignals: this._collectExcludedSignals(readiness, blinkStats),
         drivers: [],
-        explanation: `Fixed Pace locked manually · Scan ${(this._currentScanMs / 1000).toFixed(1)}s · Long-blink ${(this._currentSelectMs / 1000).toFixed(2)}s`,
+        explanation: `Fixed Pace locked manually · Scan ${scanSec}s · Hold ${selectSec}s`,
       };
     }
 
     const activeSignals = [];
     const drivers = [];
 
-    // -------- 1. FAST SIGNALS (Primary) --------
+    // -------- 1. FAST PACING PROXIES (Primary) --------
     let fastWeightedSum = 0;
     let fastWeightTotal = 0;
     let durationRawScore = 0;
     let undoSelectMargin = 0;
 
     if (blinkStats?.durationReady && typeof blinkStats.durationDeltaPct === 'number') {
-      // +10% -> starts easing; +80% -> full protective slowdown
+      // +8% -> starts easing; +80% -> full scan slowdown contribution
       durationRawScore = clamp01((blinkStats.durationDeltaPct - 8) / 72);
       fastWeightedSum += durationRawScore * 0.45;
       fastWeightTotal += 0.45;
       activeSignals.push('blink_duration');
       if (blinkStats.durationDeltaPct >= 12) {
-        drivers.push(`blink duration +${Math.round(blinkStats.durationDeltaPct)}% vs baseline`);
+        drivers.push(`blink-timing shift +${Math.round(blinkStats.durationDeltaPct)}%`);
       }
     }
 
     if (blinkStats?.rateReady && typeof blinkStats.rateDeltaPct === 'number') {
-      // +15% -> starts easing; +90% -> full contribution
+      // +12% -> starts easing; +90% -> full contribution
       const rateScore = clamp01((blinkStats.rateDeltaPct - 12) / 78);
       fastWeightedSum += rateScore * 0.30;
       fastWeightTotal += 0.30;
       activeSignals.push('blink_rate');
       if (blinkStats.rateDeltaPct >= 18) {
-        drivers.push(`blink rate +${Math.round(blinkStats.rateDeltaPct)}% vs baseline`);
+        drivers.push(`blink-rate shift +${Math.round(blinkStats.rateDeltaPct)}%`);
       }
     }
 
@@ -175,7 +178,7 @@ export class ComfortPaceEngine {
       fastWeightTotal += 0.25;
       undoSelectMargin = undoScore * 0.25;
       activeSignals.push('recent_undo');
-      drivers.push(`${blinkStats.recentUndoCount} recent undo(s)`);
+      drivers.push(`Undo cluster (${blinkStats.recentUndoCount})`);
     }
 
     if (
@@ -186,15 +189,15 @@ export class ComfortPaceEngine {
       const brScore = clamp01(breathingIrregularity.irregularityScore);
       fastWeightedSum += brScore * 0.20;
       fastWeightTotal += 0.20;
-      activeSignals.push('breathing_irregularity');
+      activeSignals.push('breathing_steadiness');
       if (brScore >= 0.3) {
-        drivers.push(`breathing rhythm variability ${Math.round(brScore * 100)}%`);
+        drivers.push(`breathing steadiness ${Math.round(brScore * 100)}%`);
       }
     }
 
     const rawFastScore = fastWeightTotal > 0 ? fastWeightedSum / fastWeightTotal : 0;
 
-    // -------- 2. SLOW SIGNALS (Secondary — Session Drift only when stable) --------
+    // -------- 2. SLOW PACING PROXIES (Secondary — Session Drift only when READY) --------
     let slowWeightedSum = 0;
     let slowWeightTotal = 0;
 
@@ -231,7 +234,7 @@ export class ComfortPaceEngine {
       if (this._sessionStartVitals.hrvRmssd === null) {
         this._sessionStartVitals.hrvRmssd = val;
       } else {
-        // Track downward HRV drift relative to the user's own session start.
+        // Track downward HRV session drift relative to the user's own session start.
         const dropPct = (this._sessionStartVitals.hrvRmssd - val) / Math.max(10, this._sessionStartVitals.hrvRmssd);
         const drift = clamp01((dropPct - 0.12) / 0.35);
         slowWeightedSum += drift * 0.35;
@@ -249,13 +252,14 @@ export class ComfortPaceEngine {
     this._emaDurationScore = alpha * durationRawScore + (1 - alpha) * this._emaDurationScore;
     this._emaSlowDrift = (alpha * 0.5) * rawSlowDrift + (1 - alpha * 0.5) * this._emaSlowDrift;
 
-    // Combined fatigue-aware pacing index (0 = fresh baseline, 1 = maximum gentle slowdown).
+    // Combined selection-difficulty pacing index (0 = personal baseline, 1 = gentle maximum slowdown).
     const combinedScore =
       slowWeightTotal > 0
         ? clamp01(this._emaFastScore * 0.78 + this._emaSlowDrift * 0.22)
         : clamp01(this._emaFastScore);
 
     // -------- 4. TARGET OUTPUTS + HYSTERESIS DEADBAND --------
+    // Primary adaptation lives in scanIntervalMs (1200ms -> 3000ms) to keep holds comfortable.
     const scanHeadroom = Math.max(0, cfg.maxScanIntervalMs - cfg.baseScanIntervalMs);
     const targetScanMs = clamp(
       cfg.baseScanIntervalMs + combinedScore * scanHeadroom,
@@ -263,14 +267,16 @@ export class ComfortPaceEngine {
       cfg.maxScanIntervalMs
     );
 
-    // minSelectMs is specifically driven by blink duration + undo safety margin (600 -> 1000ms).
-    const selectDriver = clamp01(this._emaDurationScore * 0.85 + undoSelectMargin);
+    // minSelectMs stays tightly bounded (600ms -> 800ms) so holds never feel strained
+    // and never drift close to the 3000ms pause hold.
+    const selectDriver = clamp01(this._emaDurationScore * 0.8 + undoSelectMargin);
     const selectBase = Math.max(cfg.minSelectFloorMs, cfg.baseMinSelectMs);
-    const selectHeadroom = Math.max(0, cfg.maxSelectCeilingMs - selectBase);
+    const selectCeiling = Math.max(selectBase, cfg.maxSelectCeilingMs);
+    const selectHeadroom = Math.max(0, selectCeiling - selectBase);
     const targetSelectMs = clamp(
       selectBase + selectDriver * selectHeadroom,
       cfg.minSelectFloorMs,
-      cfg.maxSelectCeilingMs
+      selectCeiling
     );
 
     if (Math.abs(targetScanMs - this._currentScanMs) >= cfg.scanHysteresisMs) {
@@ -280,23 +286,30 @@ export class ComfortPaceEngine {
       this._currentSelectMs = targetSelectMs;
     }
 
-    const scanSec = (this._currentScanMs / 1000).toFixed(1);
-    const selectSec = (this._currentSelectMs / 1000).toFixed(2);
+    const roundedScanMs = Math.round(this._currentScanMs);
+    const roundedSelectMs = Math.round(this._currentSelectMs);
+    const comfortAdjusted =
+      Math.abs(roundedScanMs - Math.round(cfg.baseScanIntervalMs)) >= cfg.scanHysteresisMs ||
+      Math.abs(roundedSelectMs - Math.round(cfg.baseMinSelectMs)) >= cfg.selectHysteresisMs;
+
+    const scanSec = (roundedScanMs / 1000).toFixed(1);
+    const selectSec = (roundedSelectMs / 1000).toFixed(2);
     const excludedSignals = this._collectExcludedSignals(readiness, blinkStats);
 
     let explanation;
     if (activeSignals.length === 0) {
-      explanation = `Comfort Pace warming up · Scan ${scanSec}s · Long-blink ${selectSec}s (collecting natural blink baseline)`;
-    } else if (drivers.length > 0 && combinedScore >= 0.15) {
-      explanation = `Comfort Pace active · Scan ${scanSec}s · Long-blink ${selectSec}s (${drivers.slice(0, 2).join(', ')})`;
+      explanation = `Comfort Pace warming up · Scan ${scanSec}s · Hold ${selectSec}s (collecting blink-timing baseline)`;
+    } else if (drivers.length > 0 && (combinedScore >= 0.15 || comfortAdjusted)) {
+      explanation = `Comfort Pace active · Scan ${scanSec}s · Hold ${selectSec}s (${drivers.slice(0, 2).join(', ')})`;
     } else {
-      explanation = `Comfort Pace steady · Scan ${scanSec}s · Long-blink ${selectSec}s (within personal baseline)`;
+      explanation = `Comfort Pace steady · Scan ${scanSec}s · Hold ${selectSec}s (within personal baseline)`;
     }
 
     return {
       mode: 'comfort',
-      scanIntervalMs: Math.round(this._currentScanMs),
-      minSelectMs: Math.round(this._currentSelectMs),
+      scanIntervalMs: roundedScanMs,
+      minSelectMs: roundedSelectMs,
+      comfortAdjusted,
       comfortIndex: Number(combinedScore.toFixed(3)),
       fastScore: Number(this._emaFastScore.toFixed(3)),
       slowDriftScore: Number(this._emaSlowDrift.toFixed(3)),

@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ExpressionToneDetector } from '../src/detectors/expressionTone.js';
-import { formatTextForTone } from '../src/renderer/speech.js';
+import {
+  formatTextForTone,
+  isLocalVoice,
+  sortPreferredLocalVoices,
+  SpeechController,
+} from '../src/renderer/speech.js';
 
 test('ExpressionToneDetector aggregates the 1s window BEFORE eye closure to prevent blink distortion', () => {
   const det = new ExpressionToneDetector({ windowMs: 1000, happyThreshold: 35, surpriseThreshold: 35 });
@@ -68,4 +73,26 @@ test('formatTextForTone appends question inflection for Curious tone', () => {
   assert.equal(formatTextForTone('Could I have water?', 'curious'), 'Could I have water?');
   assert.equal(formatTextForTone('Thank you.', 'warm'), 'Thank you.');
   assert.equal(formatTextForTone('Thank you.', 'calm'), 'Thank you.');
+});
+
+test('SpeechController strictly prioritizes localService === true voices over remote cloud voices', () => {
+  const voices = [
+    { name: 'Google US English', lang: 'en-US', localService: false },
+    { name: 'Microsoft David', lang: 'en-US', localService: true },
+    { name: 'Microsoft Zira', lang: 'en-US', localService: true },
+  ];
+
+  assert.equal(isLocalVoice(voices[0]), false);
+  assert.equal(isLocalVoice(voices[2]), true);
+
+  const sorted = sortPreferredLocalVoices(voices);
+  assert.equal(sorted[0].name, 'Microsoft Zira');
+  assert.equal(sorted[1].name, 'Microsoft David');
+  assert.equal(sorted[2].name, 'Google US English');
+
+  const ctrl = new SpeechController();
+  ctrl.voices = voices;
+  // Even if someone asks for a remote voice name, local pool takes priority when local voices exist
+  assert.equal(ctrl.resolveVoice('Google US English').localService, true);
+  assert.equal(ctrl.resolveVoice('Microsoft David').name, 'Microsoft David');
 });

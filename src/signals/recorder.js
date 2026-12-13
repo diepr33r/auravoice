@@ -60,6 +60,11 @@ export class SignalRecorder {
       sdkBlinking: frame.sdkBlinking,
       sdkTalking: frame.sdkTalking,
       expressions: frame.expressions,
+      breathingTrace: frame.breathingTrace ?? null,
+      breathingRate: frame.breathingRate ?? null,
+      pulseRate: frame.pulseRate ?? null,
+      hrv: frame.hrv ?? null,
+      metricsMode: frame.metricsMode ?? null,
       source: frame.source,
     });
   }
