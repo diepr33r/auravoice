@@ -484,7 +484,7 @@ function renderPhraseGrid() {
         </svg>
         <span class="ring-pct"></span>
       </div>
-      <div class="tile-icon">${renderIcon(iconForTile(tile), { size: 32, stroke: 1.65 })}</div>
+      <div class="tile-icon">${renderIcon(iconForTile(tile), { size: 36, stroke: 1.75 })}</div>
       <div class="tile-label">${escapeHtml(tile.label)}</div>
     `;
     card.addEventListener('click', () => {

@@ -1001,13 +1001,19 @@ body.theme-high-contrast input[type="text"] {
   color: var(--text-secondary);
   transition: color var(--dur-fast) var(--ease);
 }
+.tile-icon .ui-icon {
+  width: calc(34px * var(--font-scale));
+  height: calc(34px * var(--font-scale));
+  max-width: 42px;
+  max-height: 42px;
+}
 
 .tile-label {
-  font-size: clamp(1.05rem, 1.65vw, 1.45rem);
+  font-size: calc(clamp(20px, 1.8vw, 24px) * var(--font-scale));
   font-weight: 600;
   text-align: center;
   color: var(--text);
-  line-height: 1.2;
+  line-height: 1.18;
 }
 
 /* Call someone gets restrained crimson semantic tint */
@@ -1017,22 +1023,26 @@ body.theme-high-contrast input[type="text"] {
 }
 .tile.action-alert .tile-icon { color: var(--danger); }
 
-/* Active scanned tile: the signature bright moment on quiet chrome */
+/* Active scanned tile: instant 0.1s recognition from 70-80cm, zero AI glow */
 .tile.scan-active {
-  border: 2px solid var(--accent);
-  background: var(--surface-raised);
+  border: 3px solid var(--accent);
+  padding: 10px;
+  background: #232d2b;
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface-raised));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 .tile.scan-active .tile-icon { color: var(--accent); }
 
 .tile.ready-select {
-  border: 2px solid var(--positive);
+  border: 3px solid var(--positive);
+  padding: 10px;
   background: var(--positive-soft);
 }
 .tile.ready-select .tile-icon { color: var(--positive); }
 
 .tile.charging-pause {
-  border: 2px solid var(--caution);
+  border: 3px solid var(--caution);
+  padding: 10px;
   background: var(--caution-soft);
 }
 .tile.charging-pause .tile-icon { color: var(--caution); }
@@ -1047,26 +1057,34 @@ body.theme-high-contrast input[type="text"] {
   background: var(--positive-soft);
 }
 
-body.theme-high-contrast .tile { border-width: 2px; }
-body.theme-high-contrast .tile.scan-active { border-width: 3px; background: var(--accent-soft); }
+body.theme-high-contrast .tile { border-width: 2px; padding: 11px; }
+body.theme-high-contrast .tile.scan-active,
+body.theme-high-contrast .tile.ready-select,
+body.theme-high-contrast .tile.charging-pause {
+  border-width: 4px;
+  padding: 9px;
+}
+body.theme-high-contrast .tile.scan-active {
+  background: var(--accent-soft);
+}
 
 /* Signature Circular Eye-Hold Arc */
 .tile-ring-wrap {
   position: absolute;
   top: 8px;
   right: 8px;
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease);
 }
 .tile.scan-active .tile-ring-wrap { opacity: 1; }
-.tile-ring { width: 44px; height: 44px; transform: rotate(-90deg); }
-.ring-track { fill: none; stroke: rgba(240, 236, 228, 0.12); stroke-width: 4; }
+.tile-ring { width: 46px; height: 46px; transform: rotate(-90deg); }
+.ring-track { fill: none; stroke: rgba(240, 236, 228, 0.16); stroke-width: 4; }
 .ring-fill {
   fill: none;
   stroke: var(--accent);
-  stroke-width: 4;
+  stroke-width: 4.25;
   stroke-linecap: round;
   transition: stroke-dashoffset 40ms linear, stroke var(--dur-fast) var(--ease);
 }
@@ -1506,11 +1524,11 @@ body.theme-high-contrast .tile.scan-active { border-width: 3px; background: var(
 .custom-tile-top input.cb-label { flex: 1; min-width: 0; height: 28px; }
 .custom-tile-editor input.cb-speak { width: 100%; height: 28px; font-size: 0.78rem; }
 
-/* Toast (quiet raised surface, no glow) */
+/* Toast (positioned above footer so privacy status is never obscured) */
 .toast {
   position: fixed;
-  bottom: 16px;
-  right: 16px;
+  bottom: 48px;
+  right: 20px;
   padding: 10px 14px;
   border-radius: var(--radius-control);
   background: var(--surface-raised);
@@ -1519,6 +1537,7 @@ body.theme-high-contrast .tile.scan-active { border-width: 3px; background: var(
   font-size: 0.84rem;
   font-weight: 500;
   z-index: 120;
+  pointer-events: none;
 }
 
 /* Compact desktop fit for 125% Windows laptop viewports (e.g. 1280x800 / 1366x768) */
@@ -1540,9 +1559,20 @@ body.theme-high-contrast .tile.scan-active { border-width: 3px; background: var(
   .listener-recent-row { padding-top: 6px; }
   .phrase-grid { gap: 8px; }
   .tile { padding: 8px; gap: 6px; }
+  .tile.scan-active,
+  .tile.ready-select,
+  .tile.charging-pause { padding: 6px; }
+  .tile-icon .ui-icon {
+    width: calc(32px * var(--font-scale));
+    height: calc(32px * var(--font-scale));
+    max-width: 38px;
+    max-height: 38px;
+  }
+  .tile-label { font-size: calc(clamp(19px, 1.65vw, 22px) * var(--font-scale)); }
   .bio-hud-sidebar { padding: 8px 10px; gap: 6px; }
   .chart-card { padding: 6px; }
   .chart-card canvas { height: 60px; }
+  .toast { bottom: 44px; right: 16px; }
 }
 
 /* Respect user motion sensitivity (WCAG 2.2 / ui-ux-pro-max) */
