@@ -130,7 +130,7 @@
     <!-- TOP PRIVACY & CAMERA STATUS BAR -->
     <header class="top-bar">
       <div class="top-left">
-        <div id="cameraLedBadge" class="camera-led off" role="status" aria-live="polite">
+        <div id="cameraLedBadge" class="camera-led off" role="status" aria-live="polite" aria-atomic="true">
           <span class="led-dot" aria-hidden="true"></span>
           <span id="cameraLedText">CAMERA OFF</span>
         </div>
@@ -142,7 +142,7 @@
       </div>
 
       <div class="top-controls">
-        <button id="paceModeBtn" class="btn btn-comfort" title="Toggle Fatigue-Aware Comfort Pace vs Fixed Pace lock">
+        <button id="paceModeBtn" class="btn btn-comfort" aria-pressed="true" title="Toggle Fatigue-Aware Comfort Pace vs Fixed Pace lock">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Comfort Pace</span>
         </button>
@@ -154,7 +154,7 @@
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v6.5L4.8 19a2 2 0 0 0 1.7 3h11a2 2 0 0 0 1.7-3L14 9.5V3"/><path d="M8.5 14h7"/></svg>
           <span>Test Mode</span>
         </button>
-        <button id="toggleHudBtn" class="btn btn-outline active-toggle" title="Show or hide Explainable Live Bio-HUD sidebar">
+        <button id="toggleHudBtn" class="btn btn-outline active-toggle" aria-pressed="true" title="Show or hide Explainable Live Bio-HUD sidebar">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Bio-HUD</span>
         </button>
@@ -162,7 +162,7 @@
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>
           <span>Settings</span>
         </button>
-        <button id="pauseBtn" class="btn btn-warning" title="Space or Ctrl+Shift+P">
+        <button id="pauseBtn" class="btn btn-warning" aria-pressed="false" title="Space or Ctrl+Shift+P">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
           <span>Pause</span>
           <kbd>Space</kbd>
@@ -226,7 +226,7 @@
     </section>
 
     <!-- F9: ACTIVE TEST MODE TARGET BANNER (VISIBLE ONLY DURING AN ACTIVE TEST RUN) -->
-    <div id="testActiveBanner" class="test-active-banner hidden" role="status" aria-live="polite">
+    <div id="testActiveBanner" class="test-active-banner hidden" role="status" aria-live="polite" aria-atomic="true">
       <div class="test-target-wrap">
         <span id="testTrialCounter" class="test-trial-pill">Trial 1 / 10</span>
         <span id="testModeMetaPill" class="test-meta-pill">Comfort Pace · Fresh</span>
@@ -248,16 +248,16 @@
       <div class="board-bar-right">
         <div class="tone-override-group" role="group" aria-label="Voice tone override">
           <span class="group-label">Tone</span>
-          <button class="tone-pill active" data-tone-override="auto" title="Detect from 1s facial expression before blink">Auto</button>
-          <button class="tone-pill" data-tone-override="warm" title="Manual override: Warm">
+          <button class="tone-pill active" data-tone-override="auto" aria-pressed="true" title="Detect from 1s facial expression before blink">Auto</button>
+          <button class="tone-pill" data-tone-override="warm" aria-pressed="false" title="Manual override: Warm">
             <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
             <span>Warm</span>
           </button>
-          <button class="tone-pill" data-tone-override="curious" title="Manual override: Curious">
+          <button class="tone-pill" data-tone-override="curious" aria-pressed="false" title="Manual override: Curious">
             <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             <span>Curious</span>
           </button>
-          <button class="tone-pill" data-tone-override="calm" title="Manual override: Calm">
+          <button class="tone-pill" data-tone-override="calm" aria-pressed="false" title="Manual override: Calm">
             <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="9" y1="15" x2="15" y2="15"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
             <span>Calm</span>
           </button>
@@ -281,7 +281,7 @@
     </section>
 
     <!-- HOLD / PAUSE BANNERS -->
-    <div id="holdBanner" class="hold-banner hidden" role="status" aria-live="polite">
+    <div id="holdBanner" class="hold-banner hidden" role="status" aria-live="polite" aria-atomic="true">
       <span id="holdBannerText">Holding blink...</span>
       <div class="hold-progress-track">
         <div id="holdProgressFill" class="hold-progress-fill"></div>
@@ -347,7 +347,7 @@
             <span>EAR (478 landmarks)</span>
             <span id="hudBlinkStatsText" class="chart-meta">--/min · --ms</span>
           </div>
-          <canvas id="earCanvas" width="286" height="72"></canvas>
+          <canvas id="earCanvas" width="286" height="72" role="img" aria-label="Live Eye Aspect Ratio waveform waiting for signal"></canvas>
         </div>
 
         <div class="chart-card">
@@ -355,7 +355,7 @@
             <span>Breathing wave</span>
             <span id="hudBreathMeta" class="chart-meta">upperTrace</span>
           </div>
-          <canvas id="breathingCanvas" width="286" height="68"></canvas>
+          <canvas id="breathingCanvas" width="286" height="68" role="img" aria-label="Breathing waveform currently in face-only mode"></canvas>
         </div>
 
         <div id="hudBaselineText" class="hud-baseline-note">
@@ -420,7 +420,7 @@
     <!-- COMPACT FOOTER -->
     <footer class="bottom-bar">
       <div class="tuning-controls">
-        <button id="recordBtn" class="btn btn-xs btn-outline" title="Record numeric EAR signals only (no video)">
+        <button id="recordBtn" class="btn btn-xs btn-outline" aria-pressed="false" title="Record numeric EAR signals only (no video)">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/></svg>
           <span>Record signals</span>
         </button>
@@ -515,9 +515,9 @@
             </button>
           </div>
           <div class="ab-charts-grid">
-            <canvas id="chartErrorRate" width="260" height="170"></canvas>
-            <canvas id="chartAvgTime" width="260" height="170"></canvas>
-            <canvas id="chartUndos" width="260" height="170"></canvas>
+            <canvas id="chartErrorRate" width="260" height="170" role="img" aria-label="Error rate comparison chart between Fixed Pace and Comfort Pace"></canvas>
+            <canvas id="chartAvgTime" width="260" height="170" role="img" aria-label="Average selection time comparison chart between Fixed Pace and Comfort Pace"></canvas>
+            <canvas id="chartUndos" width="260" height="170" role="img" aria-label="Total undos comparison chart between Fixed Pace and Comfort Pace"></canvas>
           </div>
         </div>
 
@@ -637,7 +637,7 @@
     </div>
 
     <!-- TOAST FEEDBACK -->
-    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite" aria-atomic="true"></div>
   </div>
 
   <script type="module" src="./app.js"></script>

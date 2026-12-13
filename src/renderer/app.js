@@ -305,6 +305,7 @@ function updateToneBadge(toneId, sourceLabel = 'Auto expression') {
 function updatePaceModeUi() {
   const isFixed = state.paceMode === 'fixed';
   el.paceModeBtn.classList.toggle('fixed-mode', isFixed);
+  el.paceModeBtn.setAttribute('aria-pressed', String(!isFixed));
   el.paceModeBtn.innerHTML = isFixed
     ? `${renderIcon('lock', { size: 15 })}<span>Fixed Pace</span>`
     : `${renderIcon('activity', { size: 15 })}<span>Comfort Pace</span>`;
@@ -313,13 +314,16 @@ function updatePaceModeUi() {
 
 function updateToneOverrideButtons() {
   document.querySelectorAll('.tone-pill[data-tone-override]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.toneOverride === state.toneOverride);
+    const active = btn.dataset.toneOverride === state.toneOverride;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
   });
 }
 
 function updateBioHudVisibility() {
   el.bioHudPanel.classList.toggle('hidden', !state.bioHudVisible);
   el.toggleHudBtn.classList.toggle('active-toggle', state.bioHudVisible);
+  el.toggleHudBtn.setAttribute('aria-pressed', String(state.bioHudVisible));
 }
 
 function setBadge(sigKey, status, detailText) {
@@ -686,10 +690,12 @@ async function applySpellingCell(cell, trigger = 'long_blink', toneMeta = { tone
 function openTestModeModal() {
   refreshTestSummaryUi();
   el.testModeModal.classList.remove('hidden');
+  el.startTestRunBtn.focus();
 }
 
 function closeTestModeModal() {
   el.testModeModal.classList.add('hidden');
+  if (state.screen === 'workspace') el.testModeBtn.focus();
 }
 
 function refreshTestSummaryUi() {
@@ -822,10 +828,12 @@ function openSettingsModal() {
   syncSettingsControls();
   renderCustomBoardEditor();
   el.settingsModal.classList.remove('hidden');
+  el.closeSettingsBtn.focus();
 }
 
 function closeSettingsModal() {
   el.settingsModal.classList.add('hidden');
+  if (state.screen === 'workspace') el.settingsBtn.focus();
 }
 
 function syncSettingsControls() {
@@ -969,6 +977,7 @@ function updatePauseUi() {
   el.pausedBanner.classList.toggle('hidden', !state.paused);
   el.phraseGrid.classList.toggle('is-paused', state.paused);
   el.pauseBtn.classList.toggle('is-active', state.paused);
+  el.pauseBtn.setAttribute('aria-pressed', String(state.paused));
   el.pauseBtn.innerHTML = state.paused
     ? `${renderIcon('play', { size: 15 })}<span>Resume</span><kbd>Space</kbd>`
     : `${renderIcon('pause', { size: 15 })}<span>Pause</span><kbd>Space</kbd>`;
@@ -1244,6 +1253,7 @@ async function startCalibrationFlow() {
   el.calibrationModal.classList.remove('hidden');
   updateCalibrationProgressUi(res.progress);
   highlightActiveScanSlot();
+  el.calCancelBtn.focus();
 }
 
 function updateCalibrationProgressUi(progress) {
@@ -1394,6 +1404,7 @@ window.auraVoice.onSessionStatus((status) => {
   if (typeof status.recording === 'boolean') {
     state.recording = status.recording;
     el.recordBtn.classList.toggle('recording-active', state.recording);
+    el.recordBtn.setAttribute('aria-pressed', String(state.recording));
     el.recordBtn.innerHTML = state.recording
       ? `${renderIcon('stop', { size: 14 })}<span>Stop recording</span>`
       : `${renderIcon('record', { size: 14 })}<span>Record signals</span>`;

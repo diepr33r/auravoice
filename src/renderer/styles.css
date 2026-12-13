@@ -1,33 +1,38 @@
 /*
- * AuraVoice Design System — Refined via unslop (Damir Sokolovsky, CC BY 4.0)
- * Direction: Calm, exact, humane bedside/studio communication instrument.
- * Ramp: Warm Dark Graphite + single Instrument Teal accent (#34c6b8).
+ * AuraVoice Design System
+ * Built with:
+ *   1. ui-ux-pro-max — WCAG AA/AAA contrast tokens, dark-mode color-scheme,
+ *      focus appearance, reduced-motion, and accessible chart encoding.
+ *   2. unslop (Damir Sokolovsky, CC BY 4.0) — Quiet chrome, Warm Dark Graphite ramp,
+ *      single Instrument Teal accent (#34c6b8), 4px grid, nested radii, tabular-nums.
  */
 
 :root {
-  /* Warm Dark Graphite neutral ramp */
+  color-scheme: dark;
+
+  /* Warm Dark Graphite neutral ramp (eye-friendly for multi-hour AAC sessions) */
   --bg: #121211;
   --surface-deep: #0c0c0b;
   --surface: #181816;
   --surface-raised: #22211e;
   --surface-hover: #292824;
 
-  /* Quiet hairlines */
-  --border: rgba(240, 236, 228, 0.09);
-  --border-strong: rgba(240, 236, 228, 0.17);
+  /* Quiet hairline borders */
+  --border: rgba(240, 236, 228, 0.1);
+  --border-strong: rgba(240, 236, 228, 0.18);
 
-  /* Three text roles (WCAG AA+ >= 4.7:1) */
-  --text: #f0ece4;
-  --text-secondary: #b4afa5;
-  --text-muted: #8d887f;
+  /* Three text roles — verified WCAG AA (>= 4.5:1) on every surface */
+  --text: #f0ece4;            /* ~15.6:1 on --surface */
+  --text-secondary: #beb8ae;  /* ~9.2:1 on --surface */
+  --text-muted: #9c968c;      /* ~6.1:1 on --surface, ~5.3:1 on --surface-raised */
 
   /* Single primary accent (active scan focus, blink arc, Bio-HUD trace) */
-  --accent: #34c6b8;
+  --accent: #34c6b8;          /* ~8.9:1 on --surface */
   --accent-soft: rgba(52, 198, 184, 0.12);
-  --accent-border: rgba(52, 198, 184, 0.68);
-  --accent-ink: #0a1413;
+  --accent-border: rgba(52, 198, 184, 0.72);
+  --accent-ink: #0a1413;      /* ~10.2:1 on --accent */
 
-  /* Restrained semantic colors (only for genuine meaning) */
+  /* Restrained semantic colors (Camera LED, F7 Help Alert, Signal Readiness) */
   --positive: #4cc38a;
   --positive-soft: rgba(76, 195, 138, 0.14);
   --caution: #e0a23b;
@@ -35,7 +40,15 @@
   --danger: #e5484d;
   --danger-soft: rgba(229, 72, 77, 0.16);
 
-  /* Typography & motion tokens */
+  /* 4px Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Offline-safe Windows typography & motion tokens */
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
   --font-scale: 1;
@@ -120,11 +133,18 @@ html, body {
   vertical-align: middle;
 }
 
-/* Keyboard focus ring (WCAG AA/AAA) */
+/* Keyboard focus ring (WCAG 2.2 AA/AAA visible perimeter) */
 button:focus-visible,
 select:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+body.theme-high-contrast button:focus-visible,
+body.theme-high-contrast select:focus-visible,
+body.theme-high-contrast input:focus-visible {
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -290,10 +310,12 @@ body.theme-high-contrast input[type="text"] {
 .consent-screen {
   height: 100vh;
   overflow-y: auto;
+  scroll-padding-top: var(--space-4);
+  scroll-padding-bottom: var(--space-4);
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 16px 24px;
+  padding: var(--space-4) var(--space-6);
 }
 
 .consent-card {
@@ -1183,6 +1205,8 @@ body.theme-high-contrast .tile.scan-active { border-width: 3px; background: var(
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
+  scroll-padding-top: var(--space-3);
+  scroll-padding-bottom: var(--space-3);
 }
 
 .hud-sidebar-header {
@@ -1342,6 +1366,8 @@ body.theme-high-contrast .tile.scan-active { border-width: 3px; background: var(
   max-width: 620px;
   max-height: 92vh;
   overflow-y: auto;
+  scroll-padding-top: var(--space-4);
+  scroll-padding-bottom: var(--space-4);
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-panel);
@@ -1493,4 +1519,40 @@ body.theme-high-contrast .tile.scan-active { border-width: 3px; background: var(
   font-size: 0.84rem;
   font-weight: 500;
   z-index: 120;
+}
+
+/* Compact desktop fit for 125% Windows laptop viewports (e.g. 1280x800 / 1366x768) */
+@media (max-height: 700px) {
+  .consent-screen { padding: 8px 16px; }
+  .consent-card { padding: 14px 20px; }
+  .consent-brand-row { margin-bottom: 8px; }
+  .consent-header h1 { font-size: 1.4rem; margin-bottom: 4px; }
+  .consent-lead { margin-bottom: 10px; font-size: 0.9rem; }
+  .privacy-grid { gap: 8px; margin-bottom: 10px; }
+  .privacy-item { padding: 8px 12px; }
+  .consent-options-row { padding: 8px 12px; margin-bottom: 10px; }
+  .btn-xl { height: 40px; }
+  .consent-secondary-row { padding-top: 8px; gap: 12px; }
+  .consent-footer { margin-top: 8px; padding-top: 8px; }
+
+  .workspace { padding: 6px 10px; gap: 6px; }
+  .listener-banner { padding: 8px 12px; gap: 6px; }
+  .listener-recent-row { padding-top: 6px; }
+  .phrase-grid { gap: 8px; }
+  .tile { padding: 8px; gap: 6px; }
+  .bio-hud-sidebar { padding: 8px 10px; gap: 6px; }
+  .chart-card { padding: 6px; }
+  .chart-card canvas { height: 60px; }
+}
+
+/* Respect user motion sensitivity (WCAG 2.2 / ui-ux-pro-max) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .btn:active:not(:disabled),
+  .tile:active {
+    transform: none;
+  }
 }

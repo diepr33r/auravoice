@@ -1,8 +1,8 @@
 /**
  * Canvas Comparison Chart Renderer for F9 Self-Scoring Test Mode.
- * Styled to match AuraVoice Warm Dark Graphite (+ WCAG AAA High Contrast):
- *   - Neutral baseline bar for Fixed Pace control, single Instrument Teal highlight for Comfort Pace
- *   - Muted horizontal hairlines, tabular mono value labels, crisp DPR scaling
+ * Combines ui-ux-pro-max bar-chart accessibility (non-color distinction via
+ * diagonal hatch pattern + crisp outline on Fixed baseline vs solid Instrument Teal
+ * on Comfort Pace, direct value labels, dynamic aria-label summary) with unslop aesthetics.
  */
 
 function getChartPalette() {
@@ -16,8 +16,13 @@ function getChartPalette() {
       value: '#ffffff',
       label: '#f4f4f4',
       muted: '#e5e5e5',
-      fixedBar: '#b0b0b0',
+      fixedBar: '#2a2a2a',
+      fixedHatch: '#ffffff',
+      fixedBorder: '#ffffff',
       comfortBar: '#ffff00',
+      comfortBorder: '#ffff00',
+      deltaGood: '#00ff7f',
+      deltaNeutral: '#e5e5e5',
     };
   }
   return {
@@ -26,14 +31,19 @@ function getChartPalette() {
     axis: 'rgba(240, 236, 228, 0.2)',
     title: '#f0ece4',
     value: '#f0ece4',
-    label: '#b4afa5',
-    muted: '#8d887f',
-    fixedBar: '#736f67',
+    label: '#beb8ae',
+    muted: '#9c968c',
+    fixedBar: '#34322e',
+    fixedHatch: 'rgba(240, 236, 228, 0.26)',
+    fixedBorder: '#8d887f',
     comfortBar: '#34c6b8',
+    comfortBorder: '#34c6b8',
+    deltaGood: '#4cc38a',
+    deltaNeutral: '#9c968c',
   };
 }
 
-function drawRoundedTopRect(ctx, x, y, w, h, r) {
+function traceRoundedTopRect(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h);
   ctx.beginPath();
   ctx.moveTo(x, y + h);
@@ -43,7 +53,31 @@ function drawRoundedTopRect(ctx, x, y, w, h, r) {
   ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
   ctx.lineTo(x + w, y + h);
   ctx.closePath();
+}
+
+function drawHatchedBar(ctx, x, y, w, h, palette) {
+  ctx.save();
+  traceRoundedTopRect(ctx, x, y, w, h, 4);
+  ctx.fillStyle = palette.fixedBar;
   ctx.fill();
+  ctx.clip();
+
+  // Subtle diagonal hatch so Fixed vs Comfort never relies on color alone
+  ctx.strokeStyle = palette.fixedHatch;
+  ctx.lineWidth = 1;
+  const step = 7;
+  for (let d = -h; d < w + h; d += step) {
+    ctx.beginPath();
+    ctx.moveTo(x + d, y + h);
+    ctx.lineTo(x + d + h, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  traceRoundedTopRect(ctx, x + 0.5, y + 0.5, w - 1, Math.max(1, h - 1), 4);
+  ctx.strokeStyle = palette.fixedBorder;
+  ctx.lineWidth = 1;
+  ctx.stroke();
 }
 
 function drawSingleMetricChart(canvas, { title, unit, fixedVal, comfortVal, hasFixed, hasComfort }) {
@@ -70,17 +104,28 @@ function drawSingleMetricChart(canvas, { title, unit, fixedVal, comfortVal, hasF
   ctx.fillStyle = palette.title;
   ctx.font = '500 12.5px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(title, w / 2, 22);
+  ctx.fillText(title, w / 2, 20);
 
   if (!hasFixed && !hasComfort) {
     ctx.fillStyle = palette.muted;
     ctx.font = '11.5px "Segoe UI", system-ui, sans-serif';
     ctx.fillText('Run a test session to populate', w / 2, h / 2 + 6);
+    canvas.setAttribute('aria-label', `${title}: no test sessions recorded yet`);
     return;
   }
 
+  // Concise delta subtitle when both Fixed and Comfort have data
+  if (hasFixed && hasComfort) {
+    const diff = Number((comfortVal - fixedVal).toFixed(1));
+    const sign = diff > 0 ? '+' : '';
+    const deltaText = `Comfort vs Fixed: ${sign}${diff}${unit}`;
+    ctx.fillStyle = diff < 0 ? palette.deltaGood : palette.deltaNeutral;
+    ctx.font = '10px "Cascadia Mono", Consolas, monospace';
+    ctx.fillText(deltaText, w / 2, 34);
+  }
+
   const maxVal = Math.max(1, hasFixed ? fixedVal : 0, hasComfort ? comfortVal : 0);
-  const topY = 46;
+  const topY = 52;
   const baseY = h - 30;
   const usableH = baseY - topY;
   const barW = Math.min(54, Math.round(w * 0.22));
@@ -103,13 +148,18 @@ function drawSingleMetricChart(canvas, { title, unit, fixedVal, comfortVal, hasF
   ctx.lineTo(w - 20, baseY + 0.5);
   ctx.stroke();
 
-  const drawBar = (xCenter, value, hasData, color, label) => {
+  const drawBar = (xCenter, value, hasData, isFixed, label) => {
     const x = Math.round(xCenter - barW / 2);
     if (hasData) {
       const barH = Math.max(4, Math.round((value / maxVal) * usableH));
       const y = baseY - barH;
-      ctx.fillStyle = color;
-      drawRoundedTopRect(ctx, x, y, barW, barH, 4);
+      if (isFixed) {
+        drawHatchedBar(ctx, x, y, barW, barH, palette);
+      } else {
+        traceRoundedTopRect(ctx, x, y, barW, barH, 4);
+        ctx.fillStyle = palette.comfortBar;
+        ctx.fill();
+      }
 
       ctx.fillStyle = palette.value;
       ctx.font = '500 11.5px "Cascadia Mono", Consolas, monospace';
@@ -128,8 +178,12 @@ function drawSingleMetricChart(canvas, { title, unit, fixedVal, comfortVal, hasF
     ctx.fillText(label, xCenter, baseY + 18);
   };
 
-  drawBar(w * 0.32, fixedVal, hasFixed, palette.fixedBar, 'Fixed');
-  drawBar(w * 0.68, comfortVal, hasComfort, palette.comfortBar, 'Comfort');
+  drawBar(w * 0.32, fixedVal, hasFixed, true, 'Fixed');
+  drawBar(w * 0.68, comfortVal, hasComfort, false, 'Comfort');
+
+  const fixedDesc = hasFixed ? `Fixed ${fixedVal}${unit}` : 'Fixed not recorded';
+  const comfortDesc = hasComfort ? `Comfort ${comfortVal}${unit}` : 'Comfort not recorded';
+  canvas.setAttribute('aria-label', `${title}: ${fixedDesc}, ${comfortDesc}`);
 }
 
 export function renderComparisonCharts({ errorCanvas, timeCanvas, undoCanvas }, comparison) {
