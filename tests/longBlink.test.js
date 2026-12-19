@@ -100,17 +100,38 @@ test('LongBlinkDetector enforces hysteresis band between closeThreshold and open
   ]);
   assert.equal(res1.events.length, 0);
 
-  // Once closed (<= 0.110), noise rising to 0.130 (< 0.140) MUST NOT break closure
+  // Once firmly closed (<= 0.110), brief landmark noise rising to 0.130 (< 0.140)
+  // for <= 160ms MUST NOT break closure
   det.reset();
   const res2 = feedSequence(det, [
     { ear: 0.22, durationMs: 200 },
     { ear: 0.06, durationMs: 350 },
-    { ear: 0.13, durationMs: 350 }, // stays closed due to hysteresis!
+    { ear: 0.13, durationMs: 130 }, // brief hysteresis jitter -> stays closed!
+    { ear: 0.06, durationMs: 250 },
     { ear: 0.22, durationMs: 200 },
   ]);
   const selects = res2.events.filter((e) => e.type === 'select');
   assert.equal(selects.length, 1);
   assert.ok(selects[0].durationMs >= 600);
+});
+
+test('LongBlinkDetector rejects brief blink followed by downward-gaze hover in hysteresis band', () => {
+  const det = new LongBlinkDetector({
+    closeThreshold: 0.110,
+    openThreshold: 0.140,
+    minSelectMs: 600,
+    sensitivityMode: EAR_SENSITIVITY_MODES.STANDARD,
+  });
+
+  // Brief 100ms blink then eyes open looking down at 0.132 (inside hysteresis band) for 700ms
+  const res = feedSequence(det, [
+    { ear: 0.22, durationMs: 300 },
+    { ear: 0.06, durationMs: 100 },
+    { ear: 0.132, durationMs: 700 },
+    { ear: 0.22, durationMs: 300 },
+  ]);
+  assert.equal(res.events.filter((e) => e.type === 'select').length, 0);
+  assert.equal(res.events.filter((e) => e.type === 'short_blink').length, 1);
 });
 
 test('LongBlinkDetector enforces cooldown after selection', () => {

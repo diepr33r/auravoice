@@ -36,6 +36,9 @@ export const DEFAULT_LONG_BLINK_CONFIG = Object.freeze({
   lowLightOpenThreshold: 0.150,
   openEarEmaAlpha: 0.02,
   minSelectMs: 600,
+  minFirmClosedRatio: 0.70,
+  maxHysteresisHoverMs: 220,
+  visualDelayMs: 160,
   pauseRampStartMs: 1400,
   pauseHoldMs: 3000,
   cooldownMs: 500,
@@ -95,6 +98,8 @@ export class LongBlinkDetector {
   reset() {
     this._closed = false;
     this._closedStartMs = 0;
+    this._firmClosedMs = 0;
+    this._hoverMs = 0;
     this._minEar = Infinity;
     this._pauseTriggered = false;
     this._cooldownUntilMs = -Infinity;
@@ -168,12 +173,16 @@ export class LongBlinkDetector {
     }
 
     // Protect against camera stalls or non-monotonic clock jumps.
+    let dt = 0;
     if (this._lastTimestampMs !== null) {
-      const dt = timestampMs - this._lastTimestampMs;
+      dt = timestampMs - this._lastTimestampMs;
       if (dt < 0 || dt > this.config.maxSampleGapMs) {
         this._closed = false;
+        this._firmClosedMs = 0;
+        this._hoverMs = 0;
         this._pauseTriggered = false;
         this._minEar = Infinity;
+        dt = 0;
       }
     }
     this._lastTimestampMs = timestampMs;
@@ -184,7 +193,14 @@ export class LongBlinkDetector {
 
     const eff = this.getEffectiveThresholds();
     const { closeThreshold, openThreshold } = eff;
-    const { minSelectMs, pauseHoldMs, cooldownMs, openEarEmaAlpha } = this.config;
+    const {
+      minSelectMs,
+      minFirmClosedRatio,
+      maxHysteresisHoverMs,
+      pauseHoldMs,
+      cooldownMs,
+      openEarEmaAlpha,
+    } = this.config;
 
     // Update liveOpenEar ONLY from clearly open, non-closed frames (never dragged down by blinks)
     if (!this._closed && ear > openThreshold + 0.02 && ear <= 0.42) {
@@ -201,6 +217,8 @@ export class LongBlinkDetector {
       if (timestampMs >= this._cooldownUntilMs && ear <= closeThreshold) {
         this._closed = true;
         this._closedStartMs = timestampMs;
+        this._firmClosedMs = 0;
+        this._hoverMs = 0;
         this._minEar = ear;
         this._pauseTriggered = false;
       }
@@ -214,22 +232,58 @@ export class LongBlinkDetector {
 
     const holdMs = Math.max(0, timestampMs - this._closedStartMs);
 
+    // Track whether the eye is firmly closed vs hovering in the hysteresis band
+    // (prevents brief blinks followed by downward gaze from accumulating hold time).
+    const firmBandCeiling = Math.min(openThreshold - 0.004, closeThreshold + 0.008);
+    if (ear <= firmBandCeiling) {
+      this._firmClosedMs += dt;
+      this._hoverMs = 0;
+    } else if (ear < openThreshold) {
+      this._hoverMs += dt;
+      if (!this._pauseTriggered && this._hoverMs > maxHysteresisHoverMs) {
+        // Eyes lingered half-open in the hysteresis band (e.g., downward gaze) -> cancel closure!
+        const firmMs = this._firmClosedMs;
+        const minEar = this._minEar;
+        this._closed = false;
+        this._firmClosedMs = 0;
+        this._hoverMs = 0;
+        this._pauseTriggered = false;
+        this._minEar = Infinity;
+
+        if (firmMs >= 60) {
+          event = {
+            type: 'short_blink',
+            durationMs: firmMs,
+            minEar,
+            timestampMs,
+          };
+        }
+        return this._snapshot(ear, timestampMs, event);
+      }
+    }
+
     if (ear >= openThreshold) {
       // Eye reopened.
       const minEar = this._minEar;
+      const firmMs = this._firmClosedMs;
       const wasPauseTriggered = this._pauseTriggered;
 
       this._closed = false;
+      this._firmClosedMs = 0;
+      this._hoverMs = 0;
       this._pauseTriggered = false;
       this._minEar = Infinity;
+
+      const meetsFirmRequirement = firmMs >= minSelectMs * minFirmClosedRatio;
 
       if (wasPauseTriggered) {
         // Suppress selection after a 3s pause hold.
         this._cooldownUntilMs = timestampMs + cooldownMs;
-      } else if (holdMs >= minSelectMs) {
+      } else if (holdMs >= minSelectMs && meetsFirmRequirement) {
         event = {
           type: 'select',
           durationMs: holdMs,
+          firmClosedMs: firmMs,
           minEar,
           timestampMs,
         };
@@ -246,8 +300,8 @@ export class LongBlinkDetector {
       return this._snapshot(ear, timestampMs, event);
     }
 
-    // Still closed: fire pause_toggle immediately once pauseHoldMs is reached.
-    if (!this._pauseTriggered && holdMs >= pauseHoldMs) {
+    // Still closed: fire pause_toggle immediately once pauseHoldMs is reached with firm closure.
+    if (!this._pauseTriggered && holdMs >= pauseHoldMs && this._firmClosedMs >= pauseHoldMs * 0.70) {
       this._pauseTriggered = true;
       this._cooldownUntilMs = timestampMs + cooldownMs;
       event = {
@@ -262,7 +316,7 @@ export class LongBlinkDetector {
   }
 
   _snapshot(ear, timestampMs, event) {
-    const { minSelectMs, pauseRampStartMs, pauseHoldMs } = this.config;
+    const { minSelectMs, visualDelayMs, pauseRampStartMs, pauseHoldMs } = this.config;
 
     if (!this._closed) {
       const inCooldown = timestampMs < this._cooldownUntilMs;
@@ -278,7 +332,10 @@ export class LongBlinkDetector {
     }
 
     const holdMs = Math.max(0, timestampMs - this._closedStartMs);
-    const selectProgress = clamp01(holdMs / minSelectMs);
+    // Keep ring quiet during brief natural blinks (< visualDelayMs)
+    const selectSpan = Math.max(1, minSelectMs - visualDelayMs);
+    const selectProgress =
+      holdMs < visualDelayMs ? 0 : clamp01((holdMs - visualDelayMs) / selectSpan);
     const pauseSpan = Math.max(1, pauseHoldMs - pauseRampStartMs);
     const pauseProgress =
       holdMs < pauseRampStartMs ? 0 : clamp01((holdMs - pauseRampStartMs) / pauseSpan);
@@ -290,6 +347,8 @@ export class LongBlinkDetector {
       stage = 'charging_pause';
     } else if (holdMs >= minSelectMs) {
       stage = 'ready_select';
+    } else if (holdMs < visualDelayMs) {
+      stage = 'idle';
     }
 
     return {
