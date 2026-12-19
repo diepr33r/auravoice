@@ -158,6 +158,10 @@
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Bio-HUD</span>
         </button>
+        <button id="fillLightBtn" class="btn btn-outline" aria-pressed="false" title="Toggle soft warm-white Screen Fill Light rim for dim rooms">
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"/></svg>
+          <span>Fill Light</span>
+        </button>
         <button id="guideBtn" class="btn btn-outline" title="Open 4-step Quick Guide for users and caregivers">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <span>Guide</span>
@@ -283,6 +287,19 @@
         </label>
       </div>
     </section>
+
+    <!-- SMART LOW-LIGHT SUGGESTION BANNER (SHOWN ONLY AFTER >3s CONTINUOUS kTooDark) -->
+    <div id="lowLightBanner" class="low-light-banner hidden" role="status" aria-live="polite" aria-atomic="true">
+      <div class="low-light-left">
+        <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"/></svg>
+        <span>Low light detected — enable Screen Fill Light, switch to Low-Light EAR, or use Single-Switch (<kbd>Enter</kbd>).</span>
+      </div>
+      <div class="low-light-actions">
+        <button id="lowLightFillBtn" class="btn btn-primary btn-xs">Enable Fill Light</button>
+        <button id="lowLightRecalBtn" class="btn btn-outline btn-xs">Recalibrate for current light</button>
+        <button id="lowLightDismissBtn" class="btn btn-outline btn-xs">Dismiss</button>
+      </div>
+    </div>
 
     <!-- HOLD / PAUSE BANNERS -->
     <div id="holdBanner" class="hold-banner hidden" role="status" aria-live="polite" aria-atomic="true">
@@ -597,6 +614,14 @@
                 <option value="all">Full Vitals — Face + Breathing + Cardio</option>
               </select>
             </label>
+            <label class="setting-field">
+              <span>Eye-closure sensitivity (All-Lighting EAR)</span>
+              <select id="setSensitivitySelect">
+                <option value="auto_adaptive">Auto-Adaptive (tracks room light safely)</option>
+                <option value="standard">Standard (0.110 / 0.140 calibrated)</option>
+                <option value="low_light">Low-Light (0.125 / 0.150 for dim rooms)</option>
+              </select>
+            </label>
           </div>
 
           <!-- Column 2: Accessibility & Privacy Actions -->
@@ -605,6 +630,14 @@
             <label class="setting-toggle">
               <input type="checkbox" id="setHighContrastToggle" />
               <span><strong>High Contrast Mode (WCAG AAA)</strong> — Pure black &amp; crisp borders</span>
+            </label>
+            <label class="setting-toggle">
+              <input type="checkbox" id="setFillLightToggle" />
+              <span><strong>Screen Fill Light</strong> — Warm-white ambient border for dim rooms</span>
+            </label>
+            <label class="setting-toggle">
+              <input type="checkbox" id="setSingleSwitchToggle" checked />
+              <span><strong>Zero-Light Single-Switch (<kbd>Enter</kbd>)</strong> — Select highlighted item without camera</span>
             </label>
             <label class="setting-field">
               <span>Interface font size</span>
@@ -697,8 +730,8 @@
           <li class="guide-step">
             <span class="guide-step-num" aria-hidden="true">4</span>
             <div>
-              <strong>Hold eyes closed 3s or press Space to pause</strong>
-              <p>Use <strong>Settings → Delete All Data</strong> anytime to erase all local logs and baselines. <strong>Call someone</strong> is a room attention chime only — not a medical emergency or clinical nurse-call alarm.</p>
+              <strong>All-Lighting Resilience &amp; Pause / Privacy</strong>
+              <p><strong>Normal light:</strong> standard long-blink. <strong>Dim room:</strong> enable <strong>Fill Light</strong> on the top bar + <strong>Auto-Adaptive / Low-Light</strong> EAR in Settings. <strong>Zero light (0 lux):</strong> press <kbd>Enter</kbd> (or a USB 1-button switch) as Single-Switch fallback. Hold eyes closed 3s or press <kbd>Space</kbd> to pause; <strong>Call someone</strong> is a room attention chime only.</p>
             </div>
           </li>
         </ol>

@@ -44,6 +44,9 @@ const state = {
   paceMode: 'comfort',
   toneOverride: 'auto',
   bioHudVisible: false,
+  fillLightEnabled: false,
+  tooDarkSinceMs: null,
+  lowLightDismissed: false,
   effectiveScanMs: 1600,
   effectiveSelectMs: 600,
   baseBoards: [],
@@ -96,6 +99,7 @@ const el = {
   calibrateBtn: document.getElementById('calibrateBtn'),
   testModeBtn: document.getElementById('testModeBtn'),
   toggleHudBtn: document.getElementById('toggleHudBtn'),
+  fillLightBtn: document.getElementById('fillLightBtn'),
   guideBtn: document.getElementById('guideBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   pauseBtn: document.getElementById('pauseBtn'),
@@ -125,6 +129,10 @@ const el = {
   boardTabs: document.getElementById('boardTabs'),
   handsFreeNextBoardBtn: document.getElementById('handsFreeNextBoardBtn'),
   scanBoardSwitchToggle: document.getElementById('scanBoardSwitchToggle'),
+  lowLightBanner: document.getElementById('lowLightBanner'),
+  lowLightFillBtn: document.getElementById('lowLightFillBtn'),
+  lowLightRecalBtn: document.getElementById('lowLightRecalBtn'),
+  lowLightDismissBtn: document.getElementById('lowLightDismissBtn'),
   holdBanner: document.getElementById('holdBanner'),
   holdBannerText: document.getElementById('holdBannerText'),
   holdProgressFill: document.getElementById('holdProgressFill'),
@@ -198,7 +206,10 @@ const el = {
   voiceLocalityNote: document.getElementById('voiceLocalityNote'),
   setPaceModeSelect: document.getElementById('setPaceModeSelect'),
   setMetricsModeSelect: document.getElementById('setMetricsModeSelect'),
+  setSensitivitySelect: document.getElementById('setSensitivitySelect'),
   setHighContrastToggle: document.getElementById('setHighContrastToggle'),
+  setFillLightToggle: document.getElementById('setFillLightToggle'),
+  setSingleSwitchToggle: document.getElementById('setSingleSwitchToggle'),
   setFontSizeSelect: document.getElementById('setFontSizeSelect'),
   soundCuesToggle: document.getElementById('soundCuesToggle'),
   settingsRecalibrateBtn: document.getElementById('settingsRecalibrateBtn'),
@@ -293,9 +304,21 @@ function getScanSlotCount() {
 function applyAccessibilityTheme() {
   const highContrast = Boolean(state.settings?.highContrast);
   const fontSize = state.settings?.fontSize || 'normal';
+  const fillLight = Boolean(state.fillLightEnabled);
   document.body.classList.toggle('theme-high-contrast', highContrast);
   document.body.classList.toggle('font-large', fontSize === 'large');
   document.body.classList.toggle('font-xlarge', fontSize === 'xlarge');
+  document.body.classList.toggle('fill-light-on', fillLight);
+  if (el.fillLightBtn) {
+    el.fillLightBtn.classList.toggle('active-toggle', fillLight);
+    el.fillLightBtn.setAttribute('aria-pressed', String(fillLight));
+  }
+  if (el.setFillLightToggle) {
+    el.setFillLightToggle.checked = fillLight;
+  }
+  if (fillLight && el.lowLightBanner) {
+    el.lowLightBanner.classList.add('hidden');
+  }
 }
 
 function updateStorageStats(stats) {
@@ -951,7 +974,10 @@ function syncSettingsControls() {
   el.setPauseMsVal.textContent = `${(pauseMs / 1000).toFixed(1)}s`;
   el.setPaceModeSelect.value = state.paceMode;
   el.setMetricsModeSelect.value = state.settings.metricsMode || 'face';
+  el.setSensitivitySelect.value = state.settings.earSensitivity || 'auto_adaptive';
   el.setHighContrastToggle.checked = Boolean(state.settings.highContrast);
+  el.setFillLightToggle.checked = Boolean(state.fillLightEnabled);
+  el.setSingleSwitchToggle.checked = state.settings.singleSwitchEnabled !== false;
   el.setFontSizeSelect.value = state.settings.fontSize || 'normal';
   el.soundCuesToggle.checked = Boolean(state.settings.soundCuesEnabled);
   el.quickPaceSummary.textContent = `Base scan: ${(scanMs / 1000).toFixed(1)}s · Base blink: ${(blinkMs / 1000).toFixed(2)}s`;
@@ -1276,6 +1302,8 @@ function enterWorkspace(mode) {
   state.paused = false;
   state.calibrating = false;
   state.blinkConsentArmed = false;
+  state.tooDarkSinceMs = null;
+  state.lowLightDismissed = false;
   state.scanIndex = 0;
   state.effectiveScanMs = state.settings?.scanIntervalMs || 1600;
   state.effectiveSelectMs = state.settings?.detector?.minSelectMs || 600;
@@ -1283,6 +1311,7 @@ function enterWorkspace(mode) {
   el.consentScreen.classList.add('hidden');
   el.appWorkspace.classList.remove('hidden');
   el.calibrationModal.classList.add('hidden');
+  el.lowLightBanner.classList.add('hidden');
   el.spellingView.classList.add('hidden');
   el.phraseGrid.classList.remove('hidden');
   el.boardBar.classList.remove('hidden');
@@ -1543,6 +1572,16 @@ window.auraVoice.onSessionStatus((status) => {
   if (status.validation) {
     const v = status.validation;
     el.validationText.textContent = v.ok ? 'kOk · Ready' : `${v.codeName}${v.hint ? ` — ${v.hint}` : ''}`;
+    if (v.codeName === 'kTooDark' && !v.ok) {
+      const now = Date.now();
+      if (!state.tooDarkSinceMs) state.tooDarkSinceMs = now;
+      if (!state.fillLightEnabled && !state.lowLightDismissed && now - state.tooDarkSinceMs >= 3000) {
+        el.lowLightBanner.classList.remove('hidden');
+      }
+    } else if (v.ok) {
+      state.tooDarkSinceMs = null;
+      el.lowLightBanner.classList.add('hidden');
+    }
   }
   if (status.statusName === 'kError' || (status.error && !status.error.retryable)) {
     updateCameraLed({ mode: 'off', paused: false, error: true });
@@ -1637,6 +1676,28 @@ el.toggleHudBtn.addEventListener('click', async () => {
   updateBioHudVisibility();
   if (state.bioHudVisible) bioHud.redraw();
   await window.auraVoice.updateSettings({ bioHudVisible: state.bioHudVisible });
+});
+
+async function setFillLightEnabled(enabled, announce = true) {
+  state.fillLightEnabled = Boolean(enabled);
+  if (state.settings) state.settings.fillLightEnabled = state.fillLightEnabled;
+  applyAccessibilityTheme();
+  if (state.bioHudVisible) bioHud.redraw();
+  await window.auraVoice.updateSettings({ fillLightEnabled: state.fillLightEnabled });
+  if (announce) {
+    showToast(state.fillLightEnabled ? 'Screen Fill Light enabled' : 'Screen Fill Light off');
+  }
+}
+
+el.fillLightBtn.addEventListener('click', () => void setFillLightEnabled(!state.fillLightEnabled));
+el.lowLightFillBtn.addEventListener('click', () => void setFillLightEnabled(true));
+el.lowLightRecalBtn.addEventListener('click', () => {
+  el.lowLightBanner.classList.add('hidden');
+  void startCalibrationFlow();
+});
+el.lowLightDismissBtn.addEventListener('click', () => {
+  state.lowLightDismissed = true;
+  el.lowLightBanner.classList.add('hidden');
 });
 
 el.ringAgainBtn.addEventListener('click', () => triggerHelpCallAlert('ring_again'));
@@ -1735,6 +1796,32 @@ el.setMetricsModeSelect.addEventListener('change', async () => {
   }
 });
 
+el.setSensitivitySelect.addEventListener('change', async () => {
+  const mode = el.setSensitivitySelect.value;
+  state.settings.earSensitivity = mode;
+  await window.auraVoice.updateSettings({ earSensitivity: mode });
+  const labels = {
+    standard: 'Standard (0.110 / 0.140)',
+    low_light: 'Low-Light (0.125 / 0.150)',
+    auto_adaptive: 'Auto-Adaptive',
+  };
+  showToast(`Eye-closure sensitivity: ${labels[mode] || mode}`);
+});
+
+el.setFillLightToggle.addEventListener('change', () => {
+  void setFillLightEnabled(el.setFillLightToggle.checked, true);
+});
+
+el.setSingleSwitchToggle.addEventListener('change', async () => {
+  state.settings.singleSwitchEnabled = el.setSingleSwitchToggle.checked;
+  await window.auraVoice.updateSettings({ singleSwitchEnabled: state.settings.singleSwitchEnabled });
+  showToast(
+    state.settings.singleSwitchEnabled
+      ? 'Zero-Light Single-Switch (Enter) enabled'
+      : 'Zero-Light Single-Switch (Enter) disabled'
+  );
+});
+
 el.setHighContrastToggle.addEventListener('change', async () => {
   state.settings.highContrast = el.setHighContrastToggle.checked;
   applyAccessibilityTheme();
@@ -1825,6 +1912,7 @@ el.deleteDataBtn.addEventListener('click', async () => {
     state.settings = res.settings;
     state.paceMode = res.settings.paceMode || 'comfort';
     state.toneOverride = res.settings.toneOverride || 'auto';
+    state.fillLightEnabled = Boolean(res.settings.fillLightEnabled);
     state.recentPhrases = [];
     state.testSessions = [];
     state.lastSpoken = null;
@@ -1917,6 +2005,41 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  // Layer 3 Zero-Light Fallback: Single-Switch (Enter) works in 0-lux rooms & with USB AAC switches
+  if (
+    e.key === 'Enter' &&
+    state.settings?.singleSwitchEnabled !== false &&
+    !state.paused &&
+    !state.calibrating &&
+    !hasAnyModalOpen()
+  ) {
+    e.preventDefault();
+    const tone = state.toneOverride !== 'auto' ? state.toneOverride : 'calm';
+    const sourceLabel = state.toneOverride !== 'auto' ? 'Manual override' : 'Single-switch (Enter)';
+
+    if (state.view === 'spelling') {
+      const outcome = state.spellingScanner.select();
+      if (outcome.action === 'enter_row') {
+        if (state.settings?.soundCuesEnabled) playScanTick();
+        highlightSpellingScan();
+        startScanLoop();
+      } else if (outcome.action === 'pick_cell') {
+        startScanLoop();
+        void applySpellingCell(outcome.cell, 'single_switch', { tone, sourceLabel });
+      }
+      return;
+    }
+
+    if (state.scanIndex === 9 && state.includeBoardSwitchInScan && !state.activeTestRunner) {
+      void cycleNextBoard('single_switch');
+    } else {
+      const board = getActiveBoard();
+      const tile = board?.tiles[state.scanIndex];
+      if (tile) void activateTile(tile, 'single_switch', { tone, sourceLabel });
+    }
+    return;
+  }
+
   if (state.view === 'grid' && !state.activeTestRunner) {
     const idx = Number(e.key) - 1;
     if (idx >= 0 && idx < state.boards.length && e.key >= '1' && e.key <= '4') {
@@ -1964,6 +2087,7 @@ async function bootstrap() {
   state.paceMode = info.settings?.paceMode || 'comfort';
   state.toneOverride = info.settings?.toneOverride || 'auto';
   state.bioHudVisible = Boolean(info.settings?.bioHudVisible);
+  state.fillLightEnabled = Boolean(info.settings?.fillLightEnabled);
   state.recentPhrases = info.recentPhrases || [];
   state.testSessions = info.testSessions || [];
 

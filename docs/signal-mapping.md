@@ -14,6 +14,16 @@ All optical and physiological signals in AuraVoice originate from a **single loc
 | `cardio.hrv` (`rmssd`) | ~0.2–1 Hz · ~60–75 s warmup (Full Vitals Mode) | `metricsMode === 'all'` & `hrv.stable === true` | **Slow pacing proxy (F5):** `HRV session drift` vs user's own session start (bounded Session Drift term on `scanIntervalMs`) | Strictly excluded until `READY` |
 | Interaction events (`Back / Undo`) | Event-driven (120 s window) | Always available locally | **Fast pacing proxy (F5):** `Undo cluster` slows `scanIntervalMs` and adds a bounded safety margin to `minSelectMs` (`<= 800 ms`) | Zero contribution when no recent undos |
 
+## All-Lighting Resilience (3-Tier Fallback Architecture)
+
+Real-world AAC users are not always in evenly lit offices. AuraVoice degrades gracefully across three lighting tiers without ever fabricating sensor values:
+
+| Tier | Room Lighting | Active Mechanisms | Input Trigger Logged |
+| :--- | :--- | :--- | :--- |
+| **Tier 1 — Normal Light** | Well-lit indoor room (`kOk`) | Standard or F2-calibrated EAR (`0.110 / 0.140`) + `Auto-Adaptive` tracking; full Comfort Pace | `trigger: 'long_blink'` |
+| **Tier 2 — Dim Room / Dusk** | Low ambient light (`kTooDark` or compressed open EAR `< 0.200`) | 1-click **Screen Fill Light** (warm-white `#f4efe6` ambient rim illuminates face without glare) + **Auto-Adaptive** / **Low-Light (`0.125 / 0.150`)** EAR sensitivity + smart suggestion after `> 3s` continuous `kTooDark` | `trigger: 'long_blink'` |
+| **Tier 3 — Zero Light (0 lux)** | Pitch dark or camera unavailable (`kTooDark` / `kNoFaceFound`) | **Single-Switch Fallback (`Enter`)** — works with keyboard or USB 1-button AAC switches on both 3×3 Grid and F8 Spelling Board while preserving scan pace | `trigger: 'single_switch'` (strictly isolated from `long_blink` logs) |
+
 ## Ergonomic Bounds & Non-Medical Scope
 
 - **`scanIntervalMs` (`1200 ms → 3000 ms`):** Primary Comfort Pace lever, smoothed via EMA (`alpha = 0.25`) with an `80 ms` hysteresis deadband so scan speed eases calmly without jitter.

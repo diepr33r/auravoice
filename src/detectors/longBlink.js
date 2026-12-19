@@ -1,11 +1,19 @@
 /**
- * Hysteresis-based Long-Blink & Pause-Hold Detector.
+ * Hysteresis-based Long-Blink & Pause-Hold Detector with All-Lighting Resilience.
  *
  * Calibrated from Phase 0 real webcam benchmarks:
  *   - Open-eye median EAR: 0.200 - 0.237
  *   - Deliberate closed-eye min EAR: 0.035 - 0.052
- *   - Operating point (close <= 0.110, open >= 0.140, minSelectMs = 600ms):
+ *   - Standard operating point (close <= 0.110, open >= 0.140, minSelectMs = 600ms):
  *       18/20 deliberate long blinks detected, 0 false positives in 5 minutes natural use.
+ *
+ * Sensitivity Modes:
+ *   - 'standard':      Fixed base/calibrated closeThreshold (0.110) & openThreshold (0.140).
+ *   - 'low_light':     Gently lifted thresholds (0.125 / 0.150, verified <= 1 FP on Phase 0 5m)
+ *                      for dim rooms or soft closures.
+ *   - 'auto_adaptive': Tracks `liveOpenEar` via slow EMA from stable open-eye frames only
+ *                      (never pulled down during closures) and lifts closeThreshold safely
+ *                      when dim-room landmark compression lowers open-eye EAR below 0.200.
  *
  * Separation between 0.6s Selection and 3.0s Pause Hold:
  *   - Selection fires on eye OPEN if hold duration is in [minSelectMs, pauseHoldMs).
@@ -13,9 +21,20 @@
  *     and suppresses selection when eyes subsequently reopen.
  */
 
+export const EAR_SENSITIVITY_MODES = Object.freeze({
+  STANDARD: 'standard',
+  LOW_LIGHT: 'low_light',
+  AUTO_ADAPTIVE: 'auto_adaptive',
+});
+
 export const DEFAULT_LONG_BLINK_CONFIG = Object.freeze({
   closeThreshold: 0.110,
   openThreshold: 0.140,
+  sensitivityMode: EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE,
+  adaptiveThreshold: true,
+  lowLightCloseThreshold: 0.125,
+  lowLightOpenThreshold: 0.150,
+  openEarEmaAlpha: 0.02,
   minSelectMs: 600,
   pauseRampStartMs: 1400,
   pauseHoldMs: 3000,
@@ -23,10 +42,12 @@ export const DEFAULT_LONG_BLINK_CONFIG = Object.freeze({
   maxSampleGapMs: 500,
 });
 
+function clamp(value, lo, hi) {
+  return Math.min(hi, Math.max(lo, value));
+}
+
 function clamp01(value) {
-  if (value <= 0) return 0;
-  if (value >= 1) return 1;
-  return value;
+  return clamp(value, 0, 1);
 }
 
 export class LongBlinkDetector {
@@ -39,6 +60,19 @@ export class LongBlinkDetector {
   updateConfig(patch = {}) {
     if (!patch || typeof patch !== 'object') return;
     const next = { ...this.config, ...patch };
+
+    // Keep sensitivityMode and adaptiveThreshold consistent
+    if (patch.sensitivityMode !== undefined && patch.adaptiveThreshold === undefined) {
+      next.adaptiveThreshold = patch.sensitivityMode === EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE;
+    } else if (patch.adaptiveThreshold !== undefined && patch.sensitivityMode === undefined) {
+      next.sensitivityMode = patch.adaptiveThreshold
+        ? EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE
+        : EAR_SENSITIVITY_MODES.STANDARD;
+    }
+
+    if (!Object.values(EAR_SENSITIVITY_MODES).includes(next.sensitivityMode)) {
+      next.sensitivityMode = EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE;
+    }
 
     // Keep openThreshold strictly above closeThreshold for hysteresis stability.
     if (next.openThreshold <= next.closeThreshold) {
@@ -65,6 +99,61 @@ export class LongBlinkDetector {
     this._pauseTriggered = false;
     this._cooldownUntilMs = -Infinity;
     this._lastTimestampMs = null;
+    this._liveOpenEar = null;
+  }
+
+  /**
+   * Compute active close/open EAR thresholds for the current sensitivity mode.
+   */
+  getEffectiveThresholds() {
+    const cfg = this.config;
+    const mode = cfg.sensitivityMode;
+
+    if (mode === EAR_SENSITIVITY_MODES.LOW_LIGHT) {
+      const closeThr = Math.max(cfg.closeThreshold, cfg.lowLightCloseThreshold);
+      const openThr = Math.max(cfg.openThreshold, cfg.lowLightOpenThreshold, closeThr + 0.025);
+      return {
+        closeThreshold: Number(closeThr.toFixed(4)),
+        openThreshold: Number(openThr.toFixed(4)),
+        liveOpenEar: this._liveOpenEar !== null ? Number(this._liveOpenEar.toFixed(4)) : null,
+        sensitivityMode: mode,
+      };
+    }
+
+    if ((mode === EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE || cfg.adaptiveThreshold) && this._liveOpenEar !== null) {
+      const openEar = this._liveOpenEar;
+      // Verified against Phase 0 real 5m evening recording (open p50 = 0.201, p10 = 0.171):
+      // Stay at base 0.110 when openEar >= 0.200; when dim light compresses openEar < 0.200,
+      // gently lift closeThreshold up to 0.128 with tight 0.025 hysteresis so 0.125 closures
+      // are caught while keeping <= 1 FP in 5 minutes.
+      let adaptedClose = cfg.closeThreshold;
+      let adaptedHysteresis = Math.max(0.025, cfg.openThreshold - cfg.closeThreshold);
+      if (openEar < 0.200) {
+        const lift = (0.200 - openEar) * 1.8;
+        adaptedClose = clamp(cfg.closeThreshold + lift, cfg.closeThreshold, 0.128);
+        adaptedHysteresis = 0.025;
+      }
+      // Strict upper safety guard: maintain >= 0.045 margin below open eyes
+      adaptedClose = Math.min(adaptedClose, Math.max(0.095, openEar - 0.045));
+      const adaptedOpen = clamp(
+        adaptedClose + adaptedHysteresis,
+        adaptedClose + 0.025,
+        Math.max(adaptedClose + 0.025, openEar - 0.020)
+      );
+      return {
+        closeThreshold: Number(adaptedClose.toFixed(4)),
+        openThreshold: Number(adaptedOpen.toFixed(4)),
+        liveOpenEar: Number(openEar.toFixed(4)),
+        sensitivityMode: mode,
+      };
+    }
+
+    return {
+      closeThreshold: Number(cfg.closeThreshold.toFixed(4)),
+      openThreshold: Number(cfg.openThreshold.toFixed(4)),
+      liveOpenEar: this._liveOpenEar !== null ? Number(this._liveOpenEar.toFixed(4)) : null,
+      sensitivityMode: mode,
+    };
   }
 
   /**
@@ -72,15 +161,6 @@ export class LongBlinkDetector {
    *
    * @param {number | null} ear
    * @param {number} timestampMs Monotonic timestamp in milliseconds
-   * @returns {{
-   *   closed: boolean,
-   *   stage: 'idle' | 'cooldown' | 'charging_select' | 'ready_select' | 'charging_pause' | 'pause_triggered',
-   *   holdMs: number,
-   *   selectProgress: number,
-   *   pauseProgress: number,
-   *   ear: number | null,
-   *   event: null | { type: 'short_blink' | 'select' | 'pause_toggle', durationMs: number, minEar: number, timestampMs: number }
-   * }}
    */
   update(ear, timestampMs) {
     if (typeof timestampMs !== 'number' || !Number.isFinite(timestampMs)) {
@@ -102,14 +182,20 @@ export class LongBlinkDetector {
       return this._snapshot(null, timestampMs, null);
     }
 
+    const eff = this.getEffectiveThresholds();
+    const { closeThreshold, openThreshold } = eff;
+    const { minSelectMs, pauseHoldMs, cooldownMs, openEarEmaAlpha } = this.config;
+
+    // Update liveOpenEar ONLY from clearly open, non-closed frames (never dragged down by blinks)
+    if (!this._closed && ear > openThreshold + 0.02 && ear <= 0.42) {
+      if (this._liveOpenEar === null) {
+        this._liveOpenEar = ear;
+      } else {
+        this._liveOpenEar = openEarEmaAlpha * ear + (1 - openEarEmaAlpha) * this._liveOpenEar;
+      }
+    }
+
     let event = null;
-    const {
-      closeThreshold,
-      openThreshold,
-      minSelectMs,
-      pauseHoldMs,
-      cooldownMs,
-    } = this.config;
 
     if (!this._closed) {
       if (timestampMs >= this._cooldownUntilMs && ear <= closeThreshold) {

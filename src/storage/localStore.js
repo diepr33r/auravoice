@@ -23,6 +23,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   paceMode: 'comfort',   // 'comfort' | 'fixed'
   toneOverride: 'auto',  // 'auto' | 'warm' | 'curious' | 'calm'
   bioHudVisible: false,  // Default Focus View: hide peripheral waveforms until toggled on
+  fillLightEnabled: false,
+  earSensitivity: 'auto_adaptive', // 'standard' | 'low_light' | 'auto_adaptive'
+  singleSwitchEnabled: true,
   highContrast: false,
   fontSize: 'normal',    // 'normal' | 'large' | 'xlarge'
   activeBoardId: 'essentials',

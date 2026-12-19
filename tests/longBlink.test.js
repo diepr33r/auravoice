@@ -10,6 +10,7 @@ import {
 } from '../src/detectors/eyeOpenness.js';
 import {
   DEFAULT_LONG_BLINK_CONFIG,
+  EAR_SENSITIVITY_MODES,
   LongBlinkDetector,
 } from '../src/detectors/longBlink.js';
 import { loadRecordingFrames } from '../src/signals/replayer.js';
@@ -220,4 +221,81 @@ test('Regression on real Phase 0 recordings (if present locally): >= 18/20 TP an
     if (res.event?.type === 'select') fpCount += 1;
   }
   assert.ok(fpCount <= 1, `Expected <= 1 false positive in 5m natural recording, got ${fpCount}`);
+
+  // Also verify Standard mode & Low-Light mode on the same Phase 0 recordings (and largest natural-5m file)
+  const largestNatural = files
+    .filter((f) => f.includes('natural-5m') && f.endsWith('.jsonl'))
+    .map((f) => ({ f, size: fs.statSync(path.join(recDir, f)).size }))
+    .sort((a, b) => b.size - a.size)[0]?.f;
+  const fullNaturalFrames = largestNatural
+    ? await loadRecordingFrames(path.join(recDir, largestNatural))
+    : fpFrames;
+
+  for (const mode of [
+    EAR_SENSITIVITY_MODES.STANDARD,
+    EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE,
+    EAR_SENSITIVITY_MODES.LOW_LIGHT,
+  ]) {
+    const dTp = new LongBlinkDetector({ sensitivityMode: mode });
+    let tp = 0;
+    for (const f of tpFrames) {
+      if (dTp.update(f.ear, f.timestampMs).event?.type === 'select') tp += 1;
+    }
+    assert.ok(tp >= 18, `[${mode}] Expected >= 18/20 TP on Phase 0 long-blink-20, got ${tp}`);
+
+    const dFp = new LongBlinkDetector({ sensitivityMode: mode });
+    let fp = 0;
+    for (const f of fullNaturalFrames) {
+      if (dFp.update(f.ear, f.timestampMs).event?.type === 'select') fp += 1;
+    }
+    assert.ok(fp <= 1, `[${mode}] Expected <= 1 FP on full 5m natural recording, got ${fp}`);
+  }
+});
+
+test('LongBlinkDetector Low-Light and Auto-Adaptive modes detect dim-room closure (EAR = 0.125) without pulling down liveOpenEar', () => {
+  // 1. Low-Light preset (0.135 / 0.165) immediately detects a 0.125 dim-room long blink
+  const lowLightDet = new LongBlinkDetector({
+    sensitivityMode: EAR_SENSITIVITY_MODES.LOW_LIGHT,
+    minSelectMs: 600,
+  });
+  const lowRes = feedSequence(lowLightDet, [
+    { ear: 0.195, durationMs: 400 },
+    { ear: 0.125, durationMs: 180 }, // natural blink -> short_blink
+    { ear: 0.195, durationMs: 500 },
+    { ear: 0.125, durationMs: 750 }, // deliberate dim-room long blink -> select!
+    { ear: 0.195, durationMs: 400 },
+  ]);
+  assert.equal(lowRes.events.filter((e) => e.type === 'select').length, 1);
+  assert.equal(lowRes.events.filter((e) => e.type === 'short_blink').length, 1);
+
+  // 2. Auto-Adaptive tracks dim-room open EAR (~0.191) and lifts closeThreshold to catch 0.125
+  const adaptDet = new LongBlinkDetector({
+    sensitivityMode: EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE,
+    minSelectMs: 600,
+  });
+  // Stabilize liveOpenEar on dim-room open eyes (~0.191)
+  feedSequence(adaptDet, [{ ear: 0.191, durationMs: 1500 }]);
+  const beforeClose = adaptDet.getEffectiveThresholds();
+  assert.ok(beforeClose.liveOpenEar >= 0.188 && beforeClose.liveOpenEar <= 0.194);
+  assert.ok(
+    beforeClose.closeThreshold >= 0.126 && beforeClose.closeThreshold <= 0.142,
+    `Expected adapted closeThreshold to catch 0.125 in dim light, got ${beforeClose.closeThreshold}`
+  );
+
+  // Perform a 750ms closure at EAR = 0.125 -> MUST trigger select and NOT drag liveOpenEar down
+  let t = 5000;
+  let firedSelect = false;
+  for (let i = 0; i < 24; i += 1) {
+    adaptDet.update(0.125, t);
+    t += 33;
+  }
+  const liveDuringClose = adaptDet.getEffectiveThresholds().liveOpenEar;
+  assert.equal(liveDuringClose, beforeClose.liveOpenEar, 'liveOpenEar must NEVER be pulled down during eye closure');
+
+  for (let i = 0; i < 10; i += 1) {
+    const snap = adaptDet.update(0.191, t);
+    if (snap.event?.type === 'select') firedSelect = true;
+    t += 33;
+  }
+  assert.equal(firedSelect, true, 'Auto-Adaptive must detect dim-room 0.125 long blink');
 });

@@ -44,7 +44,10 @@ let lastCalibrationPushMs = 0;
 let prevEyeClosed = false;
 
 let currentSettings = store.loadSettings();
-const detector = new LongBlinkDetector(currentSettings.detector);
+const detector = new LongBlinkDetector({
+  ...currentSettings.detector,
+  sensitivityMode: currentSettings.earSensitivity || 'auto_adaptive',
+});
 const readinessTracker = new ReadinessTracker({ metricsMode: currentSettings.metricsMode });
 const blinkStats = new BlinkStatsTracker({ baseline: currentSettings.baseline || undefined });
 const breathingDetector = new BreathingIrregularityDetector({
@@ -191,14 +194,16 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
       const readiness = readinessTracker.getSnapshot(tsMs);
       const statsSnap = blinkStats.getStats(tsMs);
       const liveTone = expressionTone.getToneAt(tsMs);
+      const effThr = detector.getEffectiveThresholds();
       sendToRenderer('auravoice:signal-state', {
         mode,
         metricsMode: activeMetricsMode,
         paused: isPaused,
         calibrating: calibration.isActive,
         ear: null,
-        closeThreshold: detector.config.closeThreshold,
-        openThreshold: detector.config.openThreshold,
+        closeThreshold: effThr.closeThreshold,
+        openThreshold: effThr.openThreshold,
+        liveOpenEar: effThr.liveOpenEar,
         landmarksCount: 0,
         landmarksStable: false,
         sdkBlinking: false,
@@ -352,14 +357,16 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
       lastFramePushMs = nowWall;
       const liveTone = expressionTone.getToneAt(tsMs);
       const statsSnap = blinkStats.getStats(tsMs);
+      const effThr = detector.getEffectiveThresholds();
       sendToRenderer('auravoice:signal-state', {
         mode,
         metricsMode: activeMetricsMode,
         paused: isPaused,
         calibrating: calibration.isActive,
         ear: frame.ear,
-        closeThreshold: detector.config.closeThreshold,
-        openThreshold: detector.config.openThreshold,
+        closeThreshold: effThr.closeThreshold,
+        openThreshold: effThr.openThreshold,
+        liveOpenEar: effThr.liveOpenEar,
         landmarksCount: frame.landmarksCount,
         landmarksStable: frame.landmarksStable,
         sdkBlinking: frame.sdkBlinking,
@@ -382,7 +389,10 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
 function registerIpcHandlers() {
   ipcMain.handle('auravoice:bootstrap', () => {
     currentSettings = store.loadSettings();
-    detector.updateConfig(currentSettings.detector);
+    detector.updateConfig({
+      ...currentSettings.detector,
+      sensitivityMode: currentSettings.earSensitivity || 'auto_adaptive',
+    });
     expressionTone.setManualOverride(currentSettings.toneOverride || 'auto');
     comfortPace.updateConfig({
       mode: currentSettings.paceMode || 'comfort',
@@ -496,7 +506,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('auravoice:update-settings', (_event, patch = {}) => {
     currentSettings = store.saveSettings(patch);
-    detector.updateConfig(currentSettings.detector);
+    detector.updateConfig({
+      ...currentSettings.detector,
+      sensitivityMode: currentSettings.earSensitivity || 'auto_adaptive',
+    });
     comfortPace.updateConfig({
       mode: currentSettings.paceMode || 'comfort',
       baseScanIntervalMs: currentSettings.scanIntervalMs || 1600,
@@ -679,7 +692,10 @@ function registerIpcHandlers() {
     calibration.cancel();
     store.deleteAllData();
     currentSettings = store.loadSettings();
-    detector.updateConfig(currentSettings.detector);
+    detector.updateConfig({
+      ...currentSettings.detector,
+      sensitivityMode: currentSettings.earSensitivity || 'auto_adaptive',
+    });
     expressionTone.setManualOverride('auto');
     comfortPace.updateConfig({
       mode: currentSettings.paceMode,

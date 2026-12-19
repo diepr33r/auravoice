@@ -539,6 +539,71 @@ body.theme-high-contrast input[type="text"] {
   padding: 8px 12px;
   gap: 8px;
   overflow: hidden;
+  transition: background var(--dur-med) var(--ease), padding var(--dur-med) var(--ease);
+}
+
+/* Layer 1 All-Lighting Resilience: soft warm-white ambient screen fill light rim */
+body.fill-light-on .workspace {
+  background: #f4efe6;
+  padding: 28px 32px;
+}
+body.fill-light-on .workspace .board-bar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 6px 10px;
+}
+body.fill-light-on .workspace .top-bar,
+body.fill-light-on .workspace .listener-banner,
+body.fill-light-on .workspace .bio-hud-sidebar,
+body.fill-light-on .workspace .bottom-bar,
+body.fill-light-on .workspace .sim-bar,
+body.fill-light-on .workspace .tile,
+body.fill-light-on .workspace .spelling-view {
+  box-shadow: 0 1px 0 rgba(18, 18, 17, 0.25);
+}
+body.fill-light-on .workspace .low-light-banner,
+body.fill-light-on .workspace .hold-banner,
+body.fill-light-on .workspace .paused-banner {
+  background: var(--surface);
+}
+body.theme-high-contrast.fill-light-on .workspace {
+  background: #ffffff;
+}
+#fillLightBtn.active-toggle {
+  border-color: rgba(224, 162, 59, 0.7);
+  background: var(--caution-soft);
+  color: var(--text);
+}
+#fillLightBtn.active-toggle .ui-icon {
+  color: var(--caution);
+}
+
+/* Smart Low-Light Suggestion Banner */
+.low-light-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-radius: var(--radius-control);
+  background: var(--caution-soft);
+  border: 1px solid rgba(224, 162, 59, 0.55);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+.low-light-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.low-light-left .ui-icon { color: var(--caution); }
+.low-light-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .workspace.help-alert-active {
@@ -562,8 +627,13 @@ body.theme-high-contrast input[type="text"] {
 .top-left, .top-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+}
+.top-controls .btn {
+  padding: 0 9px;
+  gap: 5px;
+  font-size: 0.81rem;
 }
 
 .camera-led {
@@ -1618,6 +1688,7 @@ body.theme-high-contrast .tile.scan-active {
   .consent-footer { margin-top: 8px; padding-top: 8px; }
 
   .workspace { padding: 6px 10px; gap: 6px; }
+  body.fill-light-on .workspace { padding: 18px 24px; }
   .listener-banner { padding: 8px 12px; gap: 6px; }
   .listener-recent-row { padding-top: 6px; }
   .phrase-grid { gap: 8px; }
