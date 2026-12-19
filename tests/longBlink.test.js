@@ -320,3 +320,96 @@ test('LongBlinkDetector Low-Light and Auto-Adaptive modes detect dim-room closur
   }
   assert.equal(firedSelect, true, 'Auto-Adaptive must detect dim-room 0.125 long blink');
 });
+
+test('LongBlinkDetector minCloseConfirmFrames=2 ignores single-frame landmark spikes below closeThreshold', () => {
+  const det = new LongBlinkDetector({
+    closeThreshold: 0.110,
+    openThreshold: 0.140,
+    minSelectMs: 600,
+    minCloseConfirmFrames: 2,
+    sensitivityMode: EAR_SENSITIVITY_MODES.STANDARD,
+  });
+
+  // Open frames with isolated single-frame spikes down to 0.03 -> MUST NEVER enter closed state
+  let t = 1000;
+  for (let i = 0; i < 6; i += 1) {
+    const openSnap = det.update(0.24, t);
+    assert.equal(openSnap.closed, false);
+    assert.equal(openSnap.event, null);
+    t += 33;
+
+    const spikeSnap = det.update(0.03, t); // 1 single frame below closeThreshold
+    assert.equal(spikeSnap.closed, false, 'Single-frame landmark spike must not enter closed state');
+    assert.equal(spikeSnap.event, null);
+    t += 33;
+
+    const recoverSnap = det.update(0.24, t); // immediately back open
+    assert.equal(recoverSnap.closed, false);
+    assert.equal(recoverSnap.event, null);
+    t += 33;
+  }
+
+  // Two consecutive closed frames enter cleanly and complete a 700ms selection
+  const firstClose = det.update(0.05, t);
+  assert.equal(firstClose.closed, false);
+  t += 33;
+  const secondClose = det.update(0.05, t);
+  assert.equal(secondClose.closed, true);
+  t += 33;
+
+  for (let i = 0; i < 20; i += 1) {
+    det.update(0.05, t);
+    t += 33;
+  }
+  const openRes = det.update(0.24, t);
+  assert.equal(openRes.event?.type, 'select');
+  assert.ok(openRes.event.durationMs >= 600);
+});
+
+test('LocalStore RAM-cached getStats() and getRecentPhrases() stay exact across mutations and deleteAllData()', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auravoice-cache-'));
+  try {
+    const store = new LocalStore(tmpDir);
+    // Warm up empty cache
+    const s0 = store.getStats();
+    assert.equal(s0.eventCount, 0);
+    assert.equal(s0.testSessionCount, 0);
+    assert.equal(s0.totalBytes, 0);
+    assert.equal(DEFAULT_SETTINGS.detector.minSelectMs, 700);
+
+    // Mutate settings, events, and test sessions while cache is hot
+    store.saveSettings({ scanIntervalMs: 1800 });
+    store.appendEvent({ type: 'phrase_spoken', text: 'Yes.', emoji: '✅' });
+    store.appendEvent({ type: 'phrase_spoken', text: 'Wait please.', emoji: '✋' });
+    store.appendEvent({ type: 'undo', text: 'Undo.' });
+    store.saveTestSession({ id: 'blk-1', mode: 'comfort', trials: [{ trialIndex: 1, correct: true }] });
+    store.saveTestSession({ id: 'blk-2', mode: 'fixed', trials: [{ trialIndex: 1, correct: false }] });
+
+    const cached = store.getStats();
+    assert.equal(cached.eventCount, 3);
+    assert.equal(cached.testSessionCount, 2);
+
+    // Compare cached totalBytes against a fresh uncached LocalStore reading disk
+    const freshStore = new LocalStore(tmpDir);
+    const fromDisk = freshStore.getStats();
+    assert.equal(cached.eventCount, fromDisk.eventCount);
+    assert.equal(cached.testSessionCount, fromDisk.testSessionCount);
+    assert.equal(cached.totalBytes, fromDisk.totalBytes);
+
+    // Verify cached recent phrases reflect newest-first order
+    const recent = store.getRecentPhrases(3);
+    assert.equal(recent.length, 2);
+    assert.equal(recent[0].text, 'Wait please.');
+    assert.equal(recent[1].text, 'Yes.');
+
+    // Delete all data -> cache immediately resets to zeros
+    store.deleteAllData();
+    const afterDelete = store.getStats();
+    assert.equal(afterDelete.eventCount, 0);
+    assert.equal(afterDelete.testSessionCount, 0);
+    assert.equal(afterDelete.totalBytes, 0);
+    assert.equal(store.getRecentPhrases(3).length, 0);
+  } finally {
+    if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

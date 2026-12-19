@@ -32,6 +32,10 @@ const boardsData = JSON.parse(
   fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'board', 'boards.json'), 'utf8')
 );
 
+const HARD_LOSS_CODES = new Set(['kNoFaceFound', 'kMultipleFacesFound', 'kChestNotVisible']);
+const HARD_LOSS_RESET_MS = 250;
+const VALIDATION_IPC_MIN_INTERVAL_MS = 500;
+
 let mainWindow = null;
 let activeSource = null;
 let activeMode = 'off'; // 'off' | 'live' | 'mock' | 'replay'
@@ -42,6 +46,10 @@ let lastFramePushMs = 0;
 let lastPaceEvalMs = 0;
 let lastCalibrationPushMs = 0;
 let prevEyeClosed = false;
+let lastValidationSentCode = null;
+let lastValidationSentMs = 0;
+let hardLossSinceMs = null;
+let hardLossResetSent = false;
 
 let currentSettings = store.loadSettings();
 const detector = new LongBlinkDetector({
@@ -59,7 +67,7 @@ expressionTone.setManualOverride(currentSettings.toneOverride || 'auto');
 const comfortPace = new ComfortPaceEngine({
   mode: currentSettings.paceMode || 'comfort',
   baseScanIntervalMs: currentSettings.scanIntervalMs || 1600,
-  baseMinSelectMs: currentSettings.detector?.minSelectMs || 600,
+  baseMinSelectMs: currentSettings.detector?.minSelectMs || 700,
 });
 const calibration = new CalibrationSession();
 
@@ -103,6 +111,10 @@ function resetSignalPipeline(metricsMode = 'face') {
   activeMetricsMode = metricsMode;
   prevEyeClosed = false;
   lastPaceEvalMs = 0;
+  lastValidationSentCode = null;
+  lastValidationSentMs = 0;
+  hardLossSinceMs = null;
+  hardLossResetSent = false;
   detector.reset();
   readinessTracker.setMetricsMode(metricsMode);
   readinessTracker.reset();
@@ -184,49 +196,70 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
 
   source.on('validation', (validationPayload) => {
     const tsMs = validationPayload.timestampMs || Date.now();
+    const nowWall = Date.now();
     readinessTracker.updateValidation(validationPayload);
 
-    // Prevent auto-scan freeze (`isEyeHeld = true`) & stale Bio-HUD badges when face/chest is lost
-    if (!validationPayload.ok) {
-      detector.reset();
-      prevEyeClosed = false;
-      expressionTone.clearEyeCloseAnchor();
-      const readiness = readinessTracker.getSnapshot(tsMs);
-      const statsSnap = blinkStats.getStats(tsMs);
-      const liveTone = expressionTone.getToneAt(tsMs);
-      const effThr = detector.getEffectiveThresholds();
-      sendToRenderer('auravoice:signal-state', {
-        mode,
-        metricsMode: activeMetricsMode,
-        paused: isPaused,
-        calibrating: calibration.isActive,
-        ear: null,
-        closeThreshold: effThr.closeThreshold,
-        openThreshold: effThr.openThreshold,
-        liveOpenEar: effThr.liveOpenEar,
-        landmarksCount: 0,
-        landmarksStable: false,
-        sdkBlinking: false,
-        breathingTraceValue: null,
-        readiness,
-        blinkStats: statsSnap,
-        comfortPace: latestComfortOutput,
-        liveTone,
-        stage: 'idle',
-        closed: false,
-        holdMs: 0,
-        selectProgress: 0,
-        pauseProgress: 0,
-        replayProgress: null,
-      });
+    const codeName = validationPayload.codeName || (validationPayload.ok ? 'kOk' : 'kUnknown');
+    const isHardLoss = !validationPayload.ok && HARD_LOSS_CODES.has(codeName);
+
+    // Only reset an active eye-hold when genuine face/chest loss persists >= 250ms.
+    // Transient warnings (kTooDark, kExcessiveMotion, kCameraTuning, kFaceNotCentered)
+    // must NEVER interrupt an ongoing deliberate eye closure.
+    if (isHardLoss) {
+      if (hardLossSinceMs === null) {
+        hardLossSinceMs = nowWall;
+        hardLossResetSent = false;
+      }
+      if (!hardLossResetSent && nowWall - hardLossSinceMs >= HARD_LOSS_RESET_MS) {
+        hardLossResetSent = true;
+        detector.reset();
+        prevEyeClosed = false;
+        expressionTone.clearEyeCloseAnchor();
+        const readiness = readinessTracker.getSnapshot(tsMs);
+        const statsSnap = blinkStats.getStats(tsMs);
+        const liveTone = expressionTone.getToneAt(tsMs);
+        const effThr = detector.getEffectiveThresholds();
+        sendToRenderer('auravoice:signal-state', {
+          mode,
+          metricsMode: activeMetricsMode,
+          paused: isPaused,
+          calibrating: calibration.isActive,
+          ear: null,
+          closeThreshold: effThr.closeThreshold,
+          openThreshold: effThr.openThreshold,
+          liveOpenEar: effThr.liveOpenEar,
+          landmarksCount: 0,
+          landmarksStable: false,
+          sdkBlinking: false,
+          breathingTraceValue: null,
+          readiness,
+          blinkStats: statsSnap,
+          comfortPace: latestComfortOutput,
+          liveTone,
+          stage: 'idle',
+          closed: false,
+          holdMs: 0,
+          selectProgress: 0,
+          pauseProgress: 0,
+          replayProgress: null,
+        });
+      }
+    } else {
+      hardLossSinceMs = null;
+      hardLossResetSent = false;
     }
 
-    sendToRenderer('auravoice:session-status', {
-      mode,
-      paused: isPaused,
-      recording: recorder.isRecording,
-      validation: validationPayload,
-    });
+    // Deduplicate validation IPC: send only on code change or every >= 500ms.
+    if (codeName !== lastValidationSentCode || nowWall - lastValidationSentMs >= VALIDATION_IPC_MIN_INTERVAL_MS) {
+      lastValidationSentCode = codeName;
+      lastValidationSentMs = nowWall;
+      sendToRenderer('auravoice:session-status', {
+        mode,
+        paused: isPaused,
+        recording: recorder.isRecording,
+        validation: validationPayload,
+      });
+    }
   });
 
   source.on('error_event', (errorPayload) => {
@@ -352,8 +385,11 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
       evaluateComfortPaceNow(tsMs);
     }
 
-    // 6. Push throttled live telemetry & Bio-HUD state (~25 Hz) to renderer.
-    if (det.event || nowWall - lastFramePushMs >= 38) {
+    // 6. Smart-throttle live telemetry IPC to renderer:
+    //    ~20 Hz (50ms) when eye is closed, Bio-HUD is open, or calibrating;
+    //    ~10 Hz (100ms) when eyes are open in Focus View (eliminates IPC spam).
+    const pushIntervalMs = det.closed || currentSettings.bioHudVisible || calibration.isActive ? 50 : 100;
+    if (det.event || nowWall - lastFramePushMs >= pushIntervalMs) {
       lastFramePushMs = nowWall;
       const liveTone = expressionTone.getToneAt(tsMs);
       const statsSnap = blinkStats.getStats(tsMs);
@@ -397,7 +433,7 @@ function registerIpcHandlers() {
     comfortPace.updateConfig({
       mode: currentSettings.paceMode || 'comfort',
       baseScanIntervalMs: currentSettings.scanIntervalMs || 1600,
-      baseMinSelectMs: currentSettings.detector?.minSelectMs || 600,
+      baseMinSelectMs: currentSettings.detector?.minSelectMs || 700,
     });
     applyBaselineToModules(currentSettings.baseline);
 
@@ -513,7 +549,7 @@ function registerIpcHandlers() {
     comfortPace.updateConfig({
       mode: currentSettings.paceMode || 'comfort',
       baseScanIntervalMs: currentSettings.scanIntervalMs || 1600,
-      baseMinSelectMs: currentSettings.detector?.minSelectMs || 600,
+      baseMinSelectMs: currentSettings.detector?.minSelectMs || 700,
     });
     if (patch.toneOverride) {
       expressionTone.setManualOverride(patch.toneOverride);

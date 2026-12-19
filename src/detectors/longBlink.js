@@ -36,6 +36,7 @@ export const DEFAULT_LONG_BLINK_CONFIG = Object.freeze({
   lowLightOpenThreshold: 0.150,
   openEarEmaAlpha: 0.02,
   minSelectMs: 600,
+  minCloseConfirmFrames: 2,
   minFirmClosedRatio: 0.70,
   maxHysteresisHoverMs: 220,
   visualDelayMs: 160,
@@ -82,6 +83,9 @@ export class LongBlinkDetector {
       next.openThreshold = Number((next.closeThreshold + 0.025).toFixed(4));
     }
     if (next.minSelectMs < 200) next.minSelectMs = 200;
+    if (!Number.isFinite(next.minCloseConfirmFrames) || next.minCloseConfirmFrames < 1) {
+      next.minCloseConfirmFrames = 1;
+    }
     if (next.pauseHoldMs <= next.minSelectMs + 400) {
       next.pauseHoldMs = next.minSelectMs + 1500;
     }
@@ -105,6 +109,9 @@ export class LongBlinkDetector {
     this._cooldownUntilMs = -Infinity;
     this._lastTimestampMs = null;
     this._liveOpenEar = null;
+    this._pendingCloseFrames = 0;
+    this._pendingCloseStartMs = 0;
+    this._pendingMinEar = Infinity;
   }
 
   /**
@@ -182,12 +189,18 @@ export class LongBlinkDetector {
         this._hoverMs = 0;
         this._pauseTriggered = false;
         this._minEar = Infinity;
+        this._pendingCloseFrames = 0;
+        this._pendingCloseStartMs = 0;
+        this._pendingMinEar = Infinity;
         dt = 0;
       }
     }
     this._lastTimestampMs = timestampMs;
 
     if (typeof ear !== 'number' || !Number.isFinite(ear)) {
+      this._pendingCloseFrames = 0;
+      this._pendingCloseStartMs = 0;
+      this._pendingMinEar = Infinity;
       return this._snapshot(null, timestampMs, null);
     }
 
@@ -214,13 +227,31 @@ export class LongBlinkDetector {
     let event = null;
 
     if (!this._closed) {
+      const confirmFrames = Math.max(1, Math.round(this.config.minCloseConfirmFrames || 1));
       if (timestampMs >= this._cooldownUntilMs && ear <= closeThreshold) {
-        this._closed = true;
-        this._closedStartMs = timestampMs;
-        this._firmClosedMs = 0;
-        this._hoverMs = 0;
-        this._minEar = ear;
-        this._pauseTriggered = false;
+        if (this._pendingCloseFrames === 0) {
+          this._pendingCloseStartMs = timestampMs;
+          this._pendingMinEar = ear;
+        } else if (ear < this._pendingMinEar) {
+          this._pendingMinEar = ear;
+        }
+        this._pendingCloseFrames += 1;
+
+        if (this._pendingCloseFrames >= confirmFrames) {
+          this._closed = true;
+          this._closedStartMs = this._pendingCloseStartMs;
+          this._firmClosedMs = Math.max(0, timestampMs - this._pendingCloseStartMs);
+          this._hoverMs = 0;
+          this._minEar = this._pendingMinEar;
+          this._pauseTriggered = false;
+          this._pendingCloseFrames = 0;
+          this._pendingCloseStartMs = 0;
+          this._pendingMinEar = Infinity;
+        }
+      } else {
+        this._pendingCloseFrames = 0;
+        this._pendingCloseStartMs = 0;
+        this._pendingMinEar = Infinity;
       }
       return this._snapshot(ear, timestampMs, null);
     }

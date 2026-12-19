@@ -279,11 +279,13 @@ export class ComfortPaceEngine {
       cfg.maxScanIntervalMs
     );
 
-    // minSelectMs honors user's baseMinSelectMs slider (400..1200ms) as floor and
-    // stays bounded at max(selectBase, maxSelectCeilingMs) (default 800ms).
+    // minSelectMs honors user's baseMinSelectMs slider (400..1200ms) as floor.
+    // Default ergonomic ceiling is 800ms for base <= 600ms, or 850ms when base > 600ms
+    // (e.g. default 700ms -> 850ms headroom while keeping >= 2150ms margin below 3000ms pause).
     const selectDriver = clamp01(this._emaDurationScore * 0.8 + undoSelectMargin);
     const selectBase = cfg.baseMinSelectMs;
-    const selectCeiling = Math.max(selectBase, cfg.maxSelectCeilingMs);
+    const dynamicCeiling = selectBase > 600 ? Math.max(cfg.maxSelectCeilingMs, 850) : cfg.maxSelectCeilingMs;
+    const selectCeiling = Math.max(selectBase, dynamicCeiling);
     const selectHeadroom = Math.max(0, selectCeiling - selectBase);
     const targetSelectMs = clamp(
       selectBase + selectDriver * selectHeadroom,

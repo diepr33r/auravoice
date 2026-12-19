@@ -49,6 +49,15 @@ export function playScanTick() {
   playBeep(520, 0.045, 0.04, 'sine');
 }
 
+/**
+ * Gentle, unmistakable low confirmation tick played once when deliberate eye hold
+ * hits 100% (`ready_select`) so the user knows with eyes closed: "Ready — open to select".
+ */
+export function playReadyTick() {
+  playBeep(440, 0.055, 0.09, 'sine', 0);
+  playBeep(587.3, 0.065, 0.08, 'sine', 0.045);
+}
+
 export function playSelectChime() {
   playBeep(660, 0.09, 0.12, 'triangle', 0);
   playBeep(880, 0.14, 0.14, 'triangle', 0.08);

@@ -3,6 +3,7 @@ import {
   TONE_PROFILES,
   isLocalVoice,
   playScanTick,
+  playReadyTick,
   playSelectChime,
   playPauseChime,
   playHelpBell,
@@ -75,6 +76,12 @@ const state = {
   toastTimer: null,
   isEyeHeld: false,
   holdKeyDown: false,
+  readyTickPlayedThisHold: false,
+  lastEarStr: '',
+  lastBlinkStatsStr: '',
+  lastExplainStr: '',
+  badgeNodes: {},
+  badgeCache: {},
 };
 
 const el = {
@@ -367,17 +374,30 @@ function updateBioHudVisibility() {
   el.bioHudPanel.classList.toggle('hidden', !state.bioHudVisible);
   el.toggleHudBtn.classList.toggle('active-toggle', state.bioHudVisible);
   el.toggleHudBtn.setAttribute('aria-pressed', String(state.bioHudVisible));
+  bioHud.setVisible(state.bioHudVisible);
 }
 
 function setBadge(sigKey, status, detailText) {
-  const node = el.readinessBadges.querySelector(`.r-badge[data-sig="${sigKey}"]`);
-  if (!node) return;
-  node.className = 'r-badge';
-  if (status === 'READY') node.classList.add('ready');
-  else if (status === 'NO_FACE') node.classList.add('no-face');
-  else if (status === 'FACE_ONLY_MODE') node.classList.add('face-only');
-  else node.classList.add('waiting');
-  node.textContent = detailText;
+  const cacheKey = `${status}|${detailText}`;
+  if (state.badgeCache[sigKey] === cacheKey) return;
+  state.badgeCache[sigKey] = cacheKey;
+
+  let node = state.badgeNodes[sigKey];
+  if (!node) {
+    node = el.readinessBadges.querySelector(`.r-badge[data-sig="${sigKey}"]`);
+    if (!node) return;
+    state.badgeNodes[sigKey] = node;
+  }
+  const cls =
+    status === 'READY'
+      ? 'r-badge ready'
+      : status === 'NO_FACE'
+        ? 'r-badge no-face'
+        : status === 'FACE_ONLY_MODE'
+          ? 'r-badge face-only'
+          : 'r-badge waiting';
+  if (node.className !== cls) node.className = cls;
+  if (node.textContent !== detailText) node.textContent = detailText;
 }
 
 function updateReadinessBadges(readiness, liveTone) {
@@ -532,6 +552,7 @@ function renderPhraseGrid() {
     const card = document.createElement('button');
     card.className = `tile action-${tile.action}${targetId === tile.id ? ' test-target-hint' : ''}`;
     card.dataset.index = String(idx);
+    card.dataset.tileId = tile.id;
     card.innerHTML = `
       <div class="tile-ring-wrap" aria-hidden="true">
         <svg class="tile-ring" viewBox="0 0 44 44">
@@ -562,6 +583,17 @@ function renderPhraseGrid() {
   }
 
   highlightActiveScanSlot();
+}
+
+/**
+ * Lightweight target highlight swap during Test Mode — toggles only the old & new
+ * target tiles without wiping/rebuilding phraseGrid DOM (zero flicker, zero layout thrash).
+ */
+function updateTestTargetHighlight() {
+  const targetId = state.activeTestRunner?.currentTarget?.id || null;
+  el.phraseGrid.querySelectorAll('.tile').forEach((tileEl) => {
+    tileEl.classList.toggle('test-target-hint', Boolean(targetId && tileEl.dataset.tileId === targetId));
+  });
 }
 
 function highlightActiveScanSlot() {
@@ -989,6 +1021,20 @@ function updateHoldVisuals(sig) {
   const isPauseStage = sig.stage === 'charging_pause' || sig.stage === 'pause_triggered';
   const progress = isPauseStage ? sig.pauseProgress : sig.selectProgress;
 
+  // Ready-lock audio cue: play once when deliberate hold hits 100% (ready_select)
+  // so users with eyes closed hear the exact moment it is safe to reopen & select.
+  if (!sig.closed || sig.stage === 'idle' || sig.stage === 'cooldown') {
+    state.readyTickPlayedThisHold = false;
+  } else if (
+    sig.stage === 'ready_select' &&
+    !state.readyTickPlayedThisHold &&
+    !state.paused &&
+    !state.calibrating
+  ) {
+    state.readyTickPlayedThisHold = true;
+    if (state.settings?.soundCuesEnabled) playReadyTick();
+  }
+
   if (!state.paused && !state.calibrating) {
     if (state.view === 'spelling') {
       const st = state.spellingScanner.getState();
@@ -1056,29 +1102,35 @@ function updateHoldVisuals(sig) {
   }
 }
 
-function startScanLoop() {
+function scheduleNextScanStep() {
   stopScanLoop();
   const intervalMs = state.effectiveScanMs || state.settings?.scanIntervalMs || 1600;
-  state.scanTimer = setInterval(() => {
-    if (state.screen !== 'workspace' || state.paused || state.calibrating || state.mode === 'off') return;
-    if (hasAnyModalOpen()) return;
-    if (state.isEyeHeld) return;
+  state.scanTimer = setTimeout(() => {
+    state.scanTimer = null;
+    if (state.screen !== 'workspace' || state.mode === 'off') return;
 
-    if (state.view === 'spelling') {
-      state.spellingScanner.advance();
-      highlightSpellingScan();
-    } else {
-      state.scanIndex = (state.scanIndex + 1) % getScanSlotCount();
-      highlightActiveScanSlot();
+    if (!state.paused && !state.calibrating && !hasAnyModalOpen() && !state.isEyeHeld) {
+      if (state.view === 'spelling') {
+        state.spellingScanner.advance();
+        highlightSpellingScan();
+      } else {
+        state.scanIndex = (state.scanIndex + 1) % getScanSlotCount();
+        highlightActiveScanSlot();
+      }
+      if (state.settings?.soundCuesEnabled) playScanTick();
     }
 
-    if (state.settings?.soundCuesEnabled) playScanTick();
+    scheduleNextScanStep();
   }, intervalMs);
+}
+
+function startScanLoop() {
+  scheduleNextScanStep();
 }
 
 function stopScanLoop() {
   if (state.scanTimer) {
-    clearInterval(state.scanTimer);
+    clearTimeout(state.scanTimer);
     state.scanTimer = null;
   }
 }
@@ -1113,6 +1165,17 @@ function updatePauseUi() {
     : `${renderIcon('pause', { size: 15 })}<span>Pause</span><kbd>Space</kbd>`;
   updateCameraLed();
   highlightActiveScanSlot();
+}
+
+/**
+ * Lightweight target highlight swap during Test Mode — toggles only the old & new
+ * target tiles without wiping/rebuilding phraseGrid DOM (zero flicker, zero layout thrash).
+ */
+function updateTestTargetHighlight() {
+  const targetId = state.activeTestRunner?.currentTarget?.id || null;
+  el.phraseGrid.querySelectorAll('.tile').forEach((tileEl) => {
+    tileEl.classList.toggle('test-target-hint', Boolean(targetId && tileEl.dataset.tileId === targetId));
+  });
 }
 
 function updateSimBarForMode(mode) {
@@ -1166,12 +1229,13 @@ async function activateTile(tile, trigger = 'long_blink', toneMeta = { tone: 'ca
   const tileEl = el.phraseGrid.querySelector(`.tile[data-index="${state.scanIndex}"]`);
   if (tileEl) {
     tileEl.classList.remove('just-selected');
-    void tileEl.offsetWidth;
-    tileEl.classList.add('just-selected');
     clearTimeout(tileEl._justSelectedTimer);
-    tileEl._justSelectedTimer = setTimeout(() => {
-      tileEl.classList.remove('just-selected');
-    }, 550);
+    requestAnimationFrame(() => {
+      tileEl.classList.add('just-selected');
+      tileEl._justSelectedTimer = setTimeout(() => {
+        tileEl.classList.remove('just-selected');
+      }, 550);
+    });
   }
 
   // Handle F9 active Test Mode scoring first
@@ -1219,7 +1283,7 @@ async function activateTile(tile, trigger = 'long_blink', toneMeta = { tone: 'ca
       }
 
       updateActiveTestBanner();
-      renderPhraseGrid();
+      updateTestTargetHighlight();
       return;
     }
   }
@@ -1283,16 +1347,18 @@ async function cycleNextBoard(trigger = 'long_blink') {
 
 function applyComfortPaceSnapshot(pace) {
   if (!pace) return;
-  el.comfortExplainText.textContent = pace.explanation;
+  if (pace.explanation !== state.lastExplainStr) {
+    state.lastExplainStr = pace.explanation;
+    el.comfortExplainText.textContent = pace.explanation;
+  }
   state.effectiveSelectMs = pace.minSelectMs;
   state.latestTelemetry.scanIntervalMs = pace.scanIntervalMs;
   state.latestTelemetry.minSelectMs = pace.minSelectMs;
   state.latestTelemetry.comfortAdjusted = Boolean(pace.comfortAdjusted);
 
-  if (pace.scanIntervalMs !== state.effectiveScanMs) {
-    state.effectiveScanMs = pace.scanIntervalMs;
-    if (state.screen === 'workspace') startScanLoop();
-  }
+  // Only update state.effectiveScanMs — chained setTimeout applies it smoothly on the
+  // next scan step without cancelling or stalling the currently highlighted tile!
+  state.effectiveScanMs = pace.scanIntervalMs;
 }
 
 function enterWorkspace(mode) {
@@ -1440,7 +1506,10 @@ window.auraVoice.onSignalState((sig) => {
   if (state.screen !== 'workspace') return;
 
   const earStr = typeof sig.ear === 'number' ? sig.ear.toFixed(3) : '--';
-  el.earValue.textContent = earStr;
+  if (earStr !== state.lastEarStr) {
+    state.lastEarStr = earStr;
+    el.earValue.textContent = earStr;
+  }
   if (state.calibrating) el.calLiveEar.textContent = earStr;
 
   if (sig.metricsMode) state.latestTelemetry.metricsMode = sig.metricsMode;
@@ -1450,7 +1519,7 @@ window.auraVoice.onSignalState((sig) => {
     state.latestTelemetry.avgBlinkDurationMs = sig.blinkStats.avgBlinkDurationMs;
   }
 
-  // Skip 30 Hz Bio-HUD Canvas rendering & DOM writes when hidden (Focus View CPU savings)
+  // Skip Bio-HUD Canvas rendering & DOM writes when hidden (Focus View CPU savings)
   if (state.bioHudVisible) {
     bioHud.pushSample(sig);
     updateReadinessBadges(sig.readiness, sig.liveTone);
@@ -1463,7 +1532,11 @@ window.auraVoice.onSignalState((sig) => {
         sig.blinkStats.avgBlinkDurationMs !== null
           ? `${Math.round(sig.blinkStats.avgBlinkDurationMs)}ms`
           : '--';
-      el.hudBlinkStatsText.textContent = `${rateStr} · ${durStr} · U:${sig.blinkStats.recentUndoCount}`;
+      const statsStr = `${rateStr} · ${durStr} · U:${sig.blinkStats.recentUndoCount}`;
+      if (statsStr !== state.lastBlinkStatsStr) {
+        state.lastBlinkStatsStr = statsStr;
+        el.hudBlinkStatsText.textContent = statsStr;
+      }
     }
   }
 
@@ -1739,6 +1812,17 @@ el.scanBoardSwitchToggle.addEventListener('change', () => {
   state.includeBoardSwitchInScan = el.scanBoardSwitchToggle.checked;
   if (!state.includeBoardSwitchInScan && state.scanIndex >= 9) state.scanIndex = 0;
   highlightActiveScanSlot();
+}
+
+/**
+ * Lightweight target highlight swap during Test Mode — toggles only the old & new
+ * target tiles without wiping/rebuilding phraseGrid DOM (zero flicker, zero layout thrash).
+ */
+function updateTestTargetHighlight() {
+  const targetId = state.activeTestRunner?.currentTarget?.id || null;
+  el.phraseGrid.querySelectorAll('.tile').forEach((tileEl) => {
+    tileEl.classList.toggle('test-target-hint', Boolean(targetId && tileEl.dataset.tileId === targetId));
+  });
 });
 
 // Settings controls

@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   fontSize: 'normal',    // 'normal' | 'large' | 'xlarge'
   activeBoardId: 'essentials',
   soundCuesEnabled: true,
-  detector: { ...DEFAULT_LONG_BLINK_CONFIG },
+  detector: { ...DEFAULT_LONG_BLINK_CONFIG, minSelectMs: 700 },
   baseline: null,
   customBoardTiles: null,
 });
@@ -48,6 +48,8 @@ export class LocalStore {
     this.testSessionsPath = path.join(baseDir, 'test-sessions.jsonl');
     this.recordingsDir = path.join(baseDir, 'recordings');
     this.exportsDir = path.join(baseDir, 'exports');
+    this._statsCache = null;
+    this._recentPhrasesCache = null;
   }
 
   _ensureDir() {
@@ -95,7 +97,11 @@ export class LocalStore {
       customBoardTiles:
         patch.customBoardTiles !== undefined ? patch.customBoardTiles : current.customBoardTiles,
     };
-    fs.writeFileSync(this.settingsPath, `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
+    const serialized = `${JSON.stringify(merged, null, 2)}\n`;
+    fs.writeFileSync(this.settingsPath, serialized, 'utf8');
+    if (this._statsCache) {
+      this._statsCache.settingsBytes = Buffer.byteLength(serialized, 'utf8');
+    }
     return merged;
   }
 
@@ -105,13 +111,37 @@ export class LocalStore {
       timestampIso: new Date().toISOString(),
       ...event,
     };
-    fs.appendFileSync(this.eventsPath, `${JSON.stringify(record)}\n`, 'utf8');
+    const line = `${JSON.stringify(record)}\n`;
+    fs.appendFileSync(this.eventsPath, line, 'utf8');
+
+    if (this._statsCache) {
+      this._statsCache.eventCount += 1;
+      this._statsCache.eventsBytes += Buffer.byteLength(line, 'utf8');
+    }
+    if (this._recentPhrasesCache && record.type === 'phrase_spoken' && record.text) {
+      const entry = {
+        text: record.text,
+        emoji: record.emoji || '💬',
+        tone: record.tone || 'calm',
+        boardId: record.boardId || 'essentials',
+        timestampIso: record.timestampIso,
+      };
+      this._recentPhrasesCache = [
+        entry,
+        ...this._recentPhrasesCache.filter((item) => item.text !== entry.text),
+      ].slice(0, 12);
+    }
     return record;
   }
 
   saveTestSession(session) {
     this._ensureDir();
-    fs.appendFileSync(this.testSessionsPath, `${JSON.stringify(session)}\n`, 'utf8');
+    const line = `${JSON.stringify(session)}\n`;
+    fs.appendFileSync(this.testSessionsPath, line, 'utf8');
+    if (this._statsCache) {
+      this._statsCache.testSessionCount += 1;
+      this._statsCache.testSessionsBytes += Buffer.byteLength(line, 'utf8');
+    }
     return session;
   }
 
@@ -130,61 +160,86 @@ export class LocalStore {
   }
 
   getRecentPhrases(limit = 3) {
-    if (!fs.existsSync(this.eventsPath)) return [];
-    const lines = fs.readFileSync(this.eventsPath, 'utf8').trim().split('\n').filter(Boolean);
-    const seen = new Set();
-    const recent = [];
-    for (let i = lines.length - 1; i >= 0 && recent.length < limit; i -= 1) {
-      try {
-        const rec = JSON.parse(lines[i]);
-        if (rec.type === 'phrase_spoken' && rec.text && !seen.has(rec.text)) {
-          seen.add(rec.text);
-          recent.push({
-            text: rec.text,
-            emoji: rec.emoji || '💬',
-            tone: rec.tone || 'calm',
-            boardId: rec.boardId || 'essentials',
-            timestampIso: rec.timestampIso,
-          });
+    if (this._recentPhrasesCache === null) {
+      const recent = [];
+      if (fs.existsSync(this.eventsPath)) {
+        const lines = fs.readFileSync(this.eventsPath, 'utf8').trim().split('\n').filter(Boolean);
+        const seen = new Set();
+        for (let i = lines.length - 1; i >= 0 && recent.length < 12; i -= 1) {
+          try {
+            const rec = JSON.parse(lines[i]);
+            if (rec.type === 'phrase_spoken' && rec.text && !seen.has(rec.text)) {
+              seen.add(rec.text);
+              recent.push({
+                text: rec.text,
+                emoji: rec.emoji || '💬',
+                tone: rec.tone || 'calm',
+                boardId: rec.boardId || 'essentials',
+                timestampIso: rec.timestampIso,
+              });
+            }
+          } catch {
+            // Skip malformed lines.
+          }
         }
-      } catch {
-        // Skip malformed lines.
       }
+      this._recentPhrasesCache = recent;
     }
-    return recent;
+    return this._recentPhrasesCache.slice(0, limit);
   }
 
-  getStats() {
+  _hydrateStatsCache() {
+    let settingsBytes = 0;
+    let eventsBytes = 0;
+    let testSessionsBytes = 0;
+    let extraBytes = 0;
     let eventCount = 0;
-    let totalBytes = 0;
+    let testSessionCount = 0;
 
-    const addFileSize = (p) => {
-      if (fs.existsSync(p)) totalBytes += fs.statSync(p).size;
-    };
-    addFileSize(this.settingsPath);
-    addFileSize(this.testSessionsPath);
+    if (fs.existsSync(this.settingsPath)) {
+      settingsBytes = fs.statSync(this.settingsPath).size;
+    }
 
     if (fs.existsSync(this.eventsPath)) {
-      const stat = fs.statSync(this.eventsPath);
-      totalBytes += stat.size;
+      eventsBytes = fs.statSync(this.eventsPath).size;
       const text = fs.readFileSync(this.eventsPath, 'utf8').trim();
       eventCount = text ? text.split('\n').length : 0;
+    }
+
+    if (fs.existsSync(this.testSessionsPath)) {
+      testSessionsBytes = fs.statSync(this.testSessionsPath).size;
+      testSessionCount = this.loadTestSessions().length;
     }
 
     for (const dir of [this.recordingsDir, this.exportsDir]) {
       if (fs.existsSync(dir)) {
         for (const f of fs.readdirSync(dir)) {
           const full = path.join(dir, f);
-          if (fs.statSync(full).isFile()) totalBytes += fs.statSync(full).size;
+          if (fs.statSync(full).isFile()) extraBytes += fs.statSync(full).size;
         }
       }
     }
 
+    this._statsCache = {
+      eventCount,
+      testSessionCount,
+      settingsBytes,
+      eventsBytes,
+      testSessionsBytes,
+      extraBytes,
+    };
+  }
+
+  getStats() {
+    if (!this._statsCache) {
+      this._hydrateStatsCache();
+    }
+    const c = this._statsCache;
     return {
       baseDir: this.baseDir,
-      eventCount,
-      testSessionCount: this.loadTestSessions().length,
-      totalBytes,
+      eventCount: c.eventCount,
+      testSessionCount: c.testSessionCount,
+      totalBytes: c.settingsBytes + c.eventsBytes + c.testSessionsBytes + c.extraBytes,
     };
   }
 
@@ -196,6 +251,15 @@ export class LocalStore {
     if (fs.existsSync(this.baseDir)) {
       fs.rmSync(this.baseDir, { recursive: true, force: true });
     }
+    this._statsCache = {
+      eventCount: 0,
+      testSessionCount: 0,
+      settingsBytes: 0,
+      eventsBytes: 0,
+      testSessionsBytes: 0,
+      extraBytes: 0,
+    };
+    this._recentPhrasesCache = [];
     return { deleted: true, baseDir: this.baseDir };
   }
 }

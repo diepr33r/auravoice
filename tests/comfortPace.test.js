@@ -387,3 +387,24 @@ test('ComfortPaceEngine honors custom baseMinSelectMs slider below 600ms (e.g. 4
   }
   assert.ok(adapted.minSelectMs > 550 && adapted.minSelectMs <= 800);
 });
+
+test('ComfortPaceEngine scales 700ms default baseMinSelectMs smoothly up to 850ms ceiling', () => {
+  const pace = new ComfortPaceEngine({
+    mode: 'comfort',
+    baseScanIntervalMs: 1600,
+    baseMinSelectMs: 700,
+  });
+
+  const steady = pace.evaluate({
+    blinkStats: { rateReady: true, durationReady: true, rateDeltaPct: 0, durationDeltaPct: 0, recentUndoCount: 0 },
+  });
+  assert.equal(steady.minSelectMs, 700);
+
+  let adapted = steady;
+  for (let i = 0; i < 14; i += 1) {
+    adapted = pace.evaluate({
+      blinkStats: { rateReady: true, durationReady: true, rateDeltaPct: 75, durationDeltaPct: 80, recentUndoCount: 2 },
+    });
+  }
+  assert.ok(adapted.minSelectMs > 780 && adapted.minSelectMs <= 850);
+});
