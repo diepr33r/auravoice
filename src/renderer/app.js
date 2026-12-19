@@ -1097,6 +1097,10 @@ async function activateTile(tile, trigger = 'long_blink', toneMeta = { tone: 'ca
     tileEl.classList.remove('just-selected');
     void tileEl.offsetWidth;
     tileEl.classList.add('just-selected');
+    clearTimeout(tileEl._justSelectedTimer);
+    tileEl._justSelectedTimer = setTimeout(() => {
+      tileEl.classList.remove('just-selected');
+    }, 550);
   }
 
   // Handle F9 active Test Mode scoring first
@@ -1443,7 +1447,9 @@ window.auraVoice.onDetectorEvent((ev) => {
       if (outcome.action === 'enter_row') {
         if (state.settings?.soundCuesEnabled) playScanTick();
         highlightSpellingScan();
+        startScanLoop(); // Reset dwell timer so Column 0 gets a full scan interval after blink cooldown
       } else if (outcome.action === 'pick_cell') {
+        startScanLoop();
         void applySpellingCell(outcome.cell, 'long_blink', { tone, sourceLabel });
       }
       return;

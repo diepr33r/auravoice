@@ -1582,7 +1582,7 @@ body.theme-high-contrast .tile.scan-active {
 .guide-step strong { color: var(--text); font-weight: 500; font-size: 0.9rem; }
 .guide-step p { margin: 4px 0 0; font-size: 0.82rem; color: var(--text-secondary); }
 
-/* Toast (positioned above footer so privacy status is never obscured) */
+/* Toast (positioned above footer — and above Mock/Replay bar when visible — so status is never obscured) */
 .toast {
   position: fixed;
   bottom: 48px;
@@ -1596,6 +1596,9 @@ body.theme-high-contrast .tile.scan-active {
   font-weight: 500;
   z-index: 120;
   pointer-events: none;
+}
+.workspace:has(#simBar:not(.hidden)) .toast {
+  bottom: 92px;
 }
 
 /* Compact desktop fit for 125% Windows laptop viewports (e.g. 1280x800 / 1366x768) */
