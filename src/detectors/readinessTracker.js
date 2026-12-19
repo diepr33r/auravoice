@@ -98,19 +98,22 @@ export class ReadinessTracker {
   }
 
   getSnapshot(nowMs = Date.now()) {
-    const noFace =
-      this._validationCodeName === 'kNoFaceFound' ||
-      (this._lastEarReadyMs > 0 && nowMs - this._lastEarReadyMs > this.fastStaleMs);
+    const faceBlockedCodes = new Set(['kNoFaceFound', 'kMultipleFacesFound', 'kTooDark']);
+    const validationFaceBlocked = !this._validationOk && faceBlockedCodes.has(this._validationCodeName);
+    const validationChestBlocked = !this._validationOk && this._validationCodeName === 'kChestNotVisible';
+
+    const earStale = this._lastEarReadyMs > 0 && nowMs - this._lastEarReadyMs > this.fastStaleMs;
+    const noFace = validationFaceBlocked || earStale;
 
     const earStatus =
-      this._lastEarReadyMs > 0 && nowMs - this._lastEarReadyMs <= this.fastStaleMs
+      !validationFaceBlocked && this._lastEarReadyMs > 0 && nowMs - this._lastEarReadyMs <= this.fastStaleMs
         ? SIGNAL_STATUS.READY
         : noFace
           ? SIGNAL_STATUS.NO_FACE
           : SIGNAL_STATUS.WARMING_UP;
 
     const exprStatus =
-      this._lastExprReadyMs > 0 && nowMs - this._lastExprReadyMs <= this.fastStaleMs
+      !validationFaceBlocked && this._lastExprReadyMs > 0 && nowMs - this._lastExprReadyMs <= this.fastStaleMs
         ? SIGNAL_STATUS.READY
         : noFace
           ? SIGNAL_STATUS.NO_FACE
@@ -121,24 +124,25 @@ export class ReadinessTracker {
     let hrvStatus = SIGNAL_STATUS.FACE_ONLY_MODE;
 
     if (this._vitalsEnabled()) {
+      const vitalsAllowed = !validationFaceBlocked && !validationChestBlocked;
       breathingStatus =
-        this._lastBreathingReadyMs > 0 && nowMs - this._lastBreathingReadyMs <= this.slowStaleMs
+        vitalsAllowed && this._lastBreathingReadyMs > 0 && nowMs - this._lastBreathingReadyMs <= this.slowStaleMs
           ? SIGNAL_STATUS.READY
-          : noFace
+          : validationFaceBlocked || noFace
             ? SIGNAL_STATUS.NO_FACE
             : SIGNAL_STATUS.WARMING_UP;
 
       pulseStatus =
-        this._lastPulseReadyMs > 0 && nowMs - this._lastPulseReadyMs <= this.slowStaleMs
+        vitalsAllowed && this._lastPulseReadyMs > 0 && nowMs - this._lastPulseReadyMs <= this.slowStaleMs
           ? SIGNAL_STATUS.READY
-          : noFace
+          : validationFaceBlocked || noFace
             ? SIGNAL_STATUS.NO_FACE
             : SIGNAL_STATUS.WARMING_UP;
 
       hrvStatus =
-        this._lastHrvReadyMs > 0 && nowMs - this._lastHrvReadyMs <= this.slowStaleMs
+        vitalsAllowed && this._lastHrvReadyMs > 0 && nowMs - this._lastHrvReadyMs <= this.slowStaleMs
           ? SIGNAL_STATUS.READY
-          : noFace
+          : validationFaceBlocked || noFace
             ? SIGNAL_STATUS.NO_FACE
             : SIGNAL_STATUS.WARMING_UP;
     }

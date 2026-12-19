@@ -67,13 +67,9 @@ export class SmartSpectraAdapter extends EventEmitter {
     this._running = false;
     this._stopping = false;
     this._retryCount = 0;
+    this._consecutiveStableFrames = 0;
     this._latestSdkBlink = false;
     this._latestSdkTalk = false;
-    this._latestExpressions = null;
-    this._latestBreathingRate = null;
-    this._latestBreathingTrace = null;
-    this._latestPulseRate = null;
-    this._latestHrv = null;
   }
 
   static listCameras() {
@@ -102,6 +98,7 @@ export class SmartSpectraAdapter extends EventEmitter {
 
     this._stopping = false;
     this._retryCount = 0;
+    this._consecutiveStableFrames = 0;
 
     // Privacy guarantee: enableTelemetry is strictly locked to false.
     const sdk = new SmartSpectraSDK({
@@ -179,6 +176,14 @@ export class SmartSpectraAdapter extends EventEmitter {
 
       const packetTsMs = (toNum(timestampUs) || Date.now() * 1000) / 1000;
 
+      // Only attach fresh samples that actually arrived in THIS metrics packet
+      // (never re-emit stale cached vitals so ReadinessTracker.slowStaleMs works accurately).
+      let packetExpressions = null;
+      let packetBreathingRate = null;
+      let packetBreathingTrace = null;
+      let packetPulseRate = null;
+      let packetHrv = null;
+
       if (decoded.face) {
         const blinks = decoded.face.blinking || [];
         if (blinks.length > 0) {
@@ -198,7 +203,7 @@ export class SmartSpectraAdapter extends EventEmitter {
             const name = EXPRESSION_TYPE_NAMES.get(s.type ?? 0) || `TYPE_${s.type}`;
             scores[name] = Number(s.confidence ?? 0);
           }
-          this._latestExpressions = {
+          packetExpressions = {
             stable: Boolean(latestExpr.stable),
             scores,
           };
@@ -209,7 +214,7 @@ export class SmartSpectraAdapter extends EventEmitter {
         const rates = decoded.breathing.rate || [];
         if (rates.length > 0) {
           const latest = rates[rates.length - 1];
-          this._latestBreathingRate = {
+          packetBreathingRate = {
             value: latest.value ?? null,
             confidence: latest.confidence ?? 0,
             stable: Boolean(latest.stable),
@@ -218,7 +223,7 @@ export class SmartSpectraAdapter extends EventEmitter {
         const traces = decoded.breathing.upperTrace || [];
         if (traces.length > 0) {
           const latest = traces[traces.length - 1];
-          this._latestBreathingTrace = {
+          packetBreathingTrace = {
             value: latest.value ?? null,
             stable: Boolean(latest.stable),
           };
@@ -229,7 +234,7 @@ export class SmartSpectraAdapter extends EventEmitter {
         const pulses = decoded.cardio.pulseRate || [];
         if (pulses.length > 0) {
           const latest = pulses[pulses.length - 1];
-          this._latestPulseRate = {
+          packetPulseRate = {
             value: latest.value ?? null,
             confidence: latest.confidence ?? 0,
             stable: Boolean(latest.stable),
@@ -238,7 +243,7 @@ export class SmartSpectraAdapter extends EventEmitter {
         const hrvs = decoded.cardio.hrv || [];
         if (hrvs.length > 0) {
           const latest = hrvs[hrvs.length - 1];
-          this._latestHrv = {
+          packetHrv = {
             rmssd: latest.rmssd ?? null,
             sdnn: latest.sdnn ?? null,
             confidence: latest.confidence ?? 0,
@@ -249,10 +254,24 @@ export class SmartSpectraAdapter extends EventEmitter {
 
       const landmarkList = decoded.face?.landmarks || [];
       if (landmarkList.length > 0) {
-        for (const lm of landmarkList) {
+        for (let i = 0; i < landmarkList.length; i += 1) {
+          const lm = landmarkList[i];
           const pts = lm.value || [];
           const openness = computeEyeOpenness(pts);
           const tsMs = lm.timestamp ? toNum(lm.timestamp) / 1000 : packetTsMs;
+          const isLastInPacket = i === landmarkList.length - 1;
+
+          // Reset transient recovery counter after 90 consecutive stable frames (~3s)
+          // so long 45-minute sessions never exhaust retry headroom on isolated timestamp gaps.
+          if (lm.stable && openness.valid) {
+            this._consecutiveStableFrames += 1;
+            if (this._consecutiveStableFrames >= 90 && this._retryCount > 0) {
+              this._retryCount = 0;
+            }
+          } else {
+            this._consecutiveStableFrames = 0;
+          }
+
           this.emit('frame', {
             source: 'live',
             timestampMs: tsMs,
@@ -263,13 +282,37 @@ export class SmartSpectraAdapter extends EventEmitter {
             landmarksStable: Boolean(lm.stable),
             sdkBlinking: this._latestSdkBlink,
             sdkTalking: this._latestSdkTalk,
-            expressions: this._latestExpressions,
-            breathingRate: this._latestBreathingRate,
-            breathingTrace: this._latestBreathingTrace,
-            pulseRate: this._latestPulseRate,
-            hrv: this._latestHrv,
+            expressions: isLastInPacket ? packetExpressions : null,
+            breathingRate: isLastInPacket ? packetBreathingRate : null,
+            breathingTrace: isLastInPacket ? packetBreathingTrace : null,
+            pulseRate: isLastInPacket ? packetPulseRate : null,
+            hrv: isLastInPacket ? packetHrv : null,
           });
         }
+      } else if (
+        packetExpressions ||
+        packetBreathingRate ||
+        packetBreathingTrace ||
+        packetPulseRate ||
+        packetHrv
+      ) {
+        // Emit vitals/expression-only packets without fabricating EAR landmarks
+        this.emit('frame', {
+          source: 'live',
+          timestampMs: packetTsMs,
+          ear: null,
+          leftEar: null,
+          rightEar: null,
+          landmarksCount: 0,
+          landmarksStable: false,
+          sdkBlinking: this._latestSdkBlink,
+          sdkTalking: this._latestSdkTalk,
+          expressions: packetExpressions,
+          breathingRate: packetBreathingRate,
+          breathingTrace: packetBreathingTrace,
+          pulseRate: packetPulseRate,
+          hrv: packetHrv,
+        });
       }
     });
 

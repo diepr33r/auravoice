@@ -50,9 +50,10 @@ Every trial is logged automatically by F9 Test Mode to `data/test-sessions.jsonl
 
 | Metric | Definition | Role |
 | :--- | :--- | :--- |
-| **Error Rate (%)** | `incorrectSelections / totalTrials × 100` (`selectedPhrase !== targetPhrase`) | Primary accuracy metric |
-| **Avg Time to Speak (s / ms)** | Mean elapsed time from target prompt to phrase selection | End-to-end communication speed trade-off |
-| **Total Undos** | Count of `Back / Undo` selections during trials | Recovery / friction proxy |
+| **Error Rate (%)** | `incorrectSelections / totalTrials × 100` (`selectedPhrase !== targetPhrase`). An incorrect selection closes the trial immediately and advances to the next target so retry loops cannot distort latency. | Primary accuracy metric |
+| **Avg Time to Speak (s / ms)** | Mean elapsed time from target prompt to phrase selection (any time spent in `Paused` state is automatically subtracted by `TestSessionRunner.pauseTrial/resumeTrial`). | End-to-end communication speed trade-off |
+| **Total Undos** | Count of `Back / Undo` selections during trials. Reflexive `Back / Undo` within 8 seconds of an immediately preceding error trial (`k - 1`) is attributed to trial `k - 1`; otherwise it is attributed to the current trial `k`. | Recovery / friction proxy |
+| **Block Isolation Rule** | Starting each ABBA block calls `prepareTestBlock` to clear prior Undo clusters and reset Comfort Pace EMA smoothing back to base while preserving the live camera, 75s vitals warmup, rolling 60s blink window, and any active JSONL recording. | Prevents cross-block contamination |
 | **Pace Adjustment Rate (%) / Slowdown Triggers** | Share of trials where `comfortAdjusted === true` (shifted from Fixed base) | Measures adaptation engagement in `Post-25m` AND false slowdowns in `Fresh` |
 | **Effective `scanIntervalMs` & `minSelectMs`** | Active Comfort Pace parameters at selection | Verifies bounded ergonomic pacing (`<= 800 ms` hold) |
 | **`metricsMode` (`face` / `all`)** | Active sensing mode during the trial | Supports 3-arm ablation analysis |

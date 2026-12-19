@@ -513,10 +513,16 @@
         <div class="ab-charts-section">
           <div class="ab-charts-header">
             <strong id="abSummaryHeadline">Saved sessions: 0 Fixed · 0 Comfort</strong>
-            <button id="exportCsvBtn" class="btn btn-secondary btn-sm">
-              <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span>Export CSV</span>
-            </button>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button id="modalStopRecBtn" class="btn btn-danger btn-sm hidden" title="Stop numeric JSONL signal recording immediately">
+                <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+                <span>Stop signal recording</span>
+              </button>
+              <button id="exportCsvBtn" class="btn btn-secondary btn-sm">
+                <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
           <div id="abMetricsStrip" class="ab-kpi-strip" aria-label="Core benchmark metrics">
             <div class="ab-kpi-card"><span class="ab-kpi-label">Error rate</span><strong id="kpiErrorRate">--</strong></div>
@@ -573,8 +579,9 @@
               <input id="setPauseMsSlider" type="range" min="2000" max="4000" step="200" value="3000" />
             </label>
             <label class="setting-field">
-              <span>TTS voice (100% local Windows SpeechSynthesis — no cloud audio)</span>
+              <span>TTS voice (Windows SpeechSynthesis)</span>
               <select id="voiceSelect"></select>
+              <span id="voiceLocalityNote" class="micro-note">Checking local OS voices...</span>
             </label>
             <label class="setting-field">
               <span>Pacing mode</span>

@@ -597,6 +597,8 @@ body.theme-high-contrast input[type="text"] {
 .camera-led.mock .led-dot { background: var(--accent); }
 .camera-led.replay { border-color: var(--border-strong); color: var(--text-secondary); }
 .camera-led.replay .led-dot { background: var(--positive); }
+.camera-led.error { border-color: var(--danger); background: var(--danger-soft); color: #ffd6d8; }
+.camera-led.error .led-dot { background: var(--danger); }
 
 .signal-pill {
   display: inline-flex;
@@ -1541,7 +1543,7 @@ body.theme-high-contrast .tile.scan-active {
   gap: 6px;
 }
 .custom-tile-top { display: flex; gap: 6px; }
-.custom-tile-top input.cb-emoji { width: 44px; text-align: center; height: 28px; padding: 0 4px; }
+.custom-tile-top select.cb-icon { width: 108px; height: 28px; padding: 0 6px; font-size: 0.76rem; }
 .custom-tile-top input.cb-label { flex: 1; min-width: 0; height: 28px; }
 .custom-tile-editor input.cb-speak { width: 100%; height: 28px; font-size: 0.78rem; }
 

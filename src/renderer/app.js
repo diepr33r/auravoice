@@ -15,6 +15,7 @@ import {
   iconForTone,
   iconForTile,
   iconForSpellCommand,
+  CUSTOM_TILE_ICON_OPTIONS,
 } from './icons.js';
 import { suggestWords, applyWordSuggestion } from '../board/wordPredictor.js';
 import { RowColScanner, buildSpellingRows } from '../board/rowColScanner.js';
@@ -178,6 +179,7 @@ const el = {
   kpiTimeToSpeak: document.getElementById('kpiTimeToSpeak'),
   kpiTotalUndos: document.getElementById('kpiTotalUndos'),
   kpiPaceAdjRate: document.getElementById('kpiPaceAdjRate'),
+  modalStopRecBtn: document.getElementById('modalStopRecBtn'),
   exportCsvBtn: document.getElementById('exportCsvBtn'),
   chartErrorRate: document.getElementById('chartErrorRate'),
   chartAvgTime: document.getElementById('chartAvgTime'),
@@ -193,6 +195,7 @@ const el = {
   setPauseMsSlider: document.getElementById('setPauseMsSlider'),
   setPauseMsVal: document.getElementById('setPauseMsVal'),
   voiceSelect: document.getElementById('voiceSelect'),
+  voiceLocalityNote: document.getElementById('voiceLocalityNote'),
   setPaceModeSelect: document.getElementById('setPaceModeSelect'),
   setMetricsModeSelect: document.getElementById('setMetricsModeSelect'),
   setHighContrastToggle: document.getElementById('setHighContrastToggle'),
@@ -412,6 +415,18 @@ function populateRecordingsDropdown(recordings = []) {
   el.agreeReplayBtn.disabled = false;
 }
 
+function updateVoiceLocalityNote() {
+  if (!el.voiceLocalityNote) return;
+  const resolved = speech.resolveVoice(el.voiceSelect.value);
+  if (resolved && isLocalVoice(resolved)) {
+    el.voiceLocalityNote.textContent = 'Using 100% local OS voice — no text sent to cloud services.';
+  } else if (speech.voices.length > 0) {
+    el.voiceLocalityNote.textContent = 'System voice (no local OS voice detected on this machine).';
+  } else {
+    el.voiceLocalityNote.textContent = 'Using system default speech synthesis.';
+  }
+}
+
 function populateVoiceSelect(voices) {
   const preferred = state.settings?.voiceName || 'Microsoft Zira';
   el.voiceSelect.innerHTML = '';
@@ -420,6 +435,7 @@ function populateVoiceSelect(voices) {
     opt.value = '';
     opt.textContent = 'System Default';
     el.voiceSelect.appendChild(opt);
+    updateVoiceLocalityNote();
     return;
   }
 
@@ -440,6 +456,7 @@ function populateVoiceSelect(voices) {
   } else {
     speech.setPreferredVoice(voices[0].name);
   }
+  updateVoiceLocalityNote();
 }
 
 function renderRecentPhrases() {
@@ -704,9 +721,21 @@ async function applySpellingCell(cell, trigger = 'long_blink', toneMeta = { tone
   }
 }
 
+function syncRecordingButtonsUi() {
+  el.recordBtn.classList.toggle('recording-active', state.recording);
+  el.recordBtn.setAttribute('aria-pressed', String(state.recording));
+  el.recordBtn.innerHTML = state.recording
+    ? `${renderIcon('stop', { size: 14 })}<span>Stop recording</span>`
+    : `${renderIcon('record', { size: 14 })}<span>Record signals</span>`;
+  if (el.modalStopRecBtn) {
+    el.modalStopRecBtn.classList.toggle('hidden', !state.recording);
+  }
+}
+
 // ================= F9: SELF-SCORING TEST MODE =================
 function openTestModeModal() {
   refreshTestSummaryUi();
+  syncRecordingButtonsUi();
   el.testModeModal.classList.remove('hidden');
   el.startTestRunBtn.focus();
 }
@@ -777,12 +806,16 @@ async function startTestModeRun() {
   const totalTrials = Number(el.testSetupTrials.value) || 10;
   const condition = el.testSetupCondition.value;
 
-  // Enforce selected pacing mode & switch to Essentials board cleanly
-  const paceRes = await window.auraVoice.setPaceMode(mode);
-  if (paceRes?.ok) {
-    state.paceMode = paceRes.mode;
+  // Prepare clean per-block state (clears prior Undos & Comfort EMA, auto-unpauses,
+  // while preserving live camera, 75s vitals warmup, rolling blink window, and active recorder).
+  const prepRes = await window.auraVoice.prepareTestBlock({ mode, condition });
+  if (prepRes?.ok) {
+    state.paceMode = prepRes.mode;
+    state.paused = Boolean(prepRes.paused);
+    if (prepRes.metricsMode) state.latestTelemetry.metricsMode = prepRes.metricsMode;
     updatePaceModeUi();
-    if (paceRes.comfortPace) applyComfortPaceSnapshot(paceRes.comfortPace);
+    updatePauseUi();
+    if (prepRes.comfortPace) applyComfortPaceSnapshot(prepRes.comfortPace);
   }
 
   if (state.view === 'spelling') closeSpellingBoard();
@@ -793,7 +826,7 @@ async function startTestModeRun() {
   state.activeTestRunner = new TestSessionRunner({
     mode,
     condition,
-    metricsMode: state.settings?.metricsMode || state.latestTelemetry.metricsMode || 'face',
+    metricsMode: state.latestTelemetry.metricsMode || state.settings?.metricsMode || 'face',
     baseScanIntervalMs: state.settings?.scanIntervalMs || 1600,
     baseMinSelectMs: state.settings?.detector?.minSelectMs || 600,
     totalTrials,
@@ -805,6 +838,7 @@ async function startTestModeRun() {
   updateActiveTestBanner();
   renderBoardTabs();
   renderPhraseGrid();
+  startScanLoop();
   showToast(`Test Mode started: ${mode === 'comfort' ? 'Comfort Pace' : 'Fixed Pace'} · ${totalTrials} trials (${formatConditionLabel(condition)})`);
 }
 
@@ -854,12 +888,20 @@ function renderCustomBoardEditor() {
     const box = document.createElement('div');
     box.className = 'custom-tile-editor';
     const isFixedAction = tile.action === 'spell' || tile.action === 'undo';
+    const currentIcon = iconForTile(tile);
+    const iconOptionsHtml = isFixedAction
+      ? `<option value="${escapeHtml(currentIcon)}" selected>${escapeHtml(tile.action === 'spell' ? 'Keyboard' : 'Undo')}</option>`
+      : CUSTOM_TILE_ICON_OPTIONS.map(
+          (opt) =>
+            `<option value="${escapeHtml(opt.id)}"${opt.id === currentIcon ? ' selected' : ''}>${escapeHtml(opt.label)}</option>`
+        ).join('');
+
     box.innerHTML = `
       <div class="custom-tile-top">
-        <input class="cb-emoji" type="text" value="${tile.emoji || ''}" maxlength="4" data-idx="${idx}" />
-        <input class="cb-label" type="text" value="${tile.label || ''}" placeholder="Label" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
+        <select class="cb-icon" data-idx="${idx}" aria-label="Tile ${idx + 1} icon" ${isFixedAction ? 'disabled' : ''}>${iconOptionsHtml}</select>
+        <input class="cb-label" type="text" value="${escapeHtml(tile.label || '')}" placeholder="Label" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
       </div>
-      <input class="cb-speak" type="text" value="${tile.speakText || ''}" placeholder="${isFixedAction ? 'Built-in action' : 'Spoken sentence'}" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
+      <input class="cb-speak" type="text" value="${escapeHtml(tile.speakText || '')}" placeholder="${isFixedAction ? 'Built-in action' : 'Spoken sentence'}" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
     `;
     el.customBoardRows.appendChild(box);
   });
@@ -1015,9 +1057,12 @@ function stopScanLoop() {
   }
 }
 
-function updateCameraLed({ mode = state.mode, paused = state.paused } = {}) {
+function updateCameraLed({ mode = state.mode, paused = state.paused, error = false } = {}) {
   el.cameraLedBadge.className = 'camera-led';
-  if (mode === 'live') {
+  if (error) {
+    el.cameraLedBadge.classList.add('error');
+    el.cameraLedText.textContent = 'CAMERA ERROR';
+  } else if (mode === 'live') {
     el.cameraLedBadge.classList.add(paused ? 'paused' : 'live');
     el.cameraLedText.textContent = paused ? 'CAMERA LIVE · PAUSED' : 'CAMERA LIVE (LOCAL RAM)';
   } else if (mode === 'mock') {
@@ -1106,11 +1151,15 @@ async function activateTile(tile, trigger = 'long_blink', toneMeta = { tone: 'ca
   // Handle F9 active Test Mode scoring first
   if (state.activeTestRunner) {
     if (tile.action === 'undo') {
-      state.activeTestRunner.recordUndo();
+      const targetSlot = state.activeTestRunner.recordUndo(Date.now());
       if (state.settings?.soundCuesEnabled) playSelectChime();
       const res = await window.auraVoice.recordEvent({ type: 'undo', boardId: state.activeBoardId, trigger, mode: state.mode });
       if (res?.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
-      showToast('Undo counted for current test trial');
+      showToast(
+        targetSlot === 'previous'
+          ? 'Undo attributed to previous error trial'
+          : 'Undo counted for current test trial'
+      );
       return;
     }
     if (tile.action === 'spell') {
@@ -1298,8 +1347,10 @@ async function startSessionFlow(mode) {
     return;
   }
 
-  if (state.settings) state.settings.metricsMode = options.metricsMode;
-  if (mode === 'mock') el.mockVitalsToggle.checked = options.metricsMode === 'all';
+  const resolvedMetricsMode = res.metricsMode || options.metricsMode || 'face';
+  if (state.settings && mode !== 'replay') state.settings.metricsMode = resolvedMetricsMode;
+  state.latestTelemetry.metricsMode = resolvedMetricsMode;
+  if (mode === 'mock') el.mockVitalsToggle.checked = resolvedMetricsMode === 'all';
 
   enterWorkspace(mode);
   if (mode === 'live') showToast('Camera started locally — hold eyes closed 0.6s to select');
@@ -1337,6 +1388,10 @@ async function togglePauseManual() {
   const nextPaused = !state.paused;
   await window.auraVoice.setPaused(nextPaused);
   state.paused = nextPaused;
+  if (state.activeTestRunner) {
+    if (state.paused) state.activeTestRunner.pauseTrial(Date.now());
+    else state.activeTestRunner.resumeTrial(Date.now());
+  }
   updatePauseUi();
   if (state.settings?.soundCuesEnabled) playPauseChime(state.paused);
   showToast(state.paused ? 'Paused scanning' : 'Resumed scanning');
@@ -1424,6 +1479,10 @@ window.auraVoice.onDetectorEvent((ev) => {
 
   if (ev.type === 'pause_toggle') {
     state.paused = Boolean(ev.paused);
+    if (state.activeTestRunner) {
+      if (state.paused) state.activeTestRunner.pauseTrial(Date.now());
+      else state.activeTestRunner.resumeTrial(Date.now());
+    }
     updatePauseUi();
     if (state.settings?.soundCuesEnabled) playPauseChime(state.paused);
     showToast(
@@ -1468,19 +1527,29 @@ window.auraVoice.onDetectorEvent((ev) => {
 window.auraVoice.onSessionStatus((status) => {
   if (typeof status.paused === 'boolean' && status.paused !== state.paused) {
     state.paused = status.paused;
+    if (state.activeTestRunner) {
+      if (state.paused) state.activeTestRunner.pauseTrial(Date.now());
+      else state.activeTestRunner.resumeTrial(Date.now());
+    }
     updatePauseUi();
   }
   if (typeof status.recording === 'boolean') {
     state.recording = status.recording;
-    el.recordBtn.classList.toggle('recording-active', state.recording);
-    el.recordBtn.setAttribute('aria-pressed', String(state.recording));
-    el.recordBtn.innerHTML = state.recording
-      ? `${renderIcon('stop', { size: 14 })}<span>Stop recording</span>`
-      : `${renderIcon('record', { size: 14 })}<span>Record signals</span>`;
+    syncRecordingButtonsUi();
+  }
+  if (status.metricsMode === 'all' || status.metricsMode === 'face') {
+    state.latestTelemetry.metricsMode = status.metricsMode;
   }
   if (status.validation) {
     const v = status.validation;
     el.validationText.textContent = v.ok ? 'kOk · Ready' : `${v.codeName}${v.hint ? ` — ${v.hint}` : ''}`;
+  }
+  if (status.statusName === 'kError' || (status.error && !status.error.retryable)) {
+    updateCameraLed({ mode: 'off', paused: false, error: true });
+  } else if (status.cameraActive === false && state.mode === 'live' && status.source === 'live') {
+    updateCameraLed({ mode: 'off', paused: false });
+  } else if (status.cameraActive === true && state.mode === 'live') {
+    updateCameraLed({ mode: 'live', paused: state.paused });
   }
   if (status.error) showToast(`SDK: ${status.error.codeName} (${status.error.message})`, 4000);
   if (status.replayEnded) {
@@ -1496,14 +1565,18 @@ el.agreeReplayBtn.addEventListener('click', () => void startSessionFlow('replay'
 
 el.armBlinkConsentBtn.addEventListener('click', async () => {
   showConsentError('');
+  const selectedMetricsMode = el.consentMetricsMode.value === 'all' ? 'all' : 'face';
   const res = await window.auraVoice.startSession({
     mode: 'live',
-    metricsMode: el.consentMetricsMode.value,
+    metricsMode: selectedMetricsMode,
   });
   if (!res?.ok) {
     showConsentError(res?.error || 'Could not arm camera.');
     return;
   }
+  if (state.settings) state.settings.metricsMode = selectedMetricsMode;
+  state.latestTelemetry.metricsMode = selectedMetricsMode;
+  el.setMetricsModeSelect.value = selectedMetricsMode;
   state.blinkConsentArmed = true;
   el.blinkConsentHint.textContent =
     'Camera armed — user can hold eyes closed for 0.6s and reopen to confirm consent and enter AuraVoice.';
@@ -1636,6 +1709,7 @@ el.setPauseMsSlider.addEventListener('input', async () => {
 el.voiceSelect.addEventListener('change', async () => {
   const voiceName = el.voiceSelect.value;
   speech.setPreferredVoice(voiceName);
+  updateVoiceLocalityNote();
   await window.auraVoice.updateSettings({ voiceName });
   showToast(`Voice set to ${voiceName}`);
 });
@@ -1686,16 +1760,16 @@ el.soundCuesToggle.addEventListener('change', async () => {
 
 el.saveCustomBoardBtn.addEventListener('click', async () => {
   const baseTiles = state.defaultCustomBoardTiles.map((t) => ({ ...t }));
-  const emojiInputs = el.customBoardRows.querySelectorAll('input.cb-emoji');
+  const iconSelects = el.customBoardRows.querySelectorAll('select.cb-icon');
   const labelInputs = el.customBoardRows.querySelectorAll('input.cb-label');
   const speakInputs = el.customBoardRows.querySelectorAll('input.cb-speak');
 
   const updated = baseTiles.map((tile, idx) => {
-    const emoji = emojiInputs[idx]?.value.trim() || tile.emoji;
     const isFixedAction = tile.action === 'spell' || tile.action === 'undo';
+    const selectedIcon = iconSelects[idx]?.value || tile.icon || null;
     return {
       ...tile,
-      emoji,
+      icon: isFixedAction ? undefined : selectedIcon,
       label: isFixedAction ? tile.label : (labelInputs[idx]?.value.trim() || tile.label),
       speakText: isFixedAction ? tile.speakText : (speakInputs[idx]?.value.trim() || labelInputs[idx]?.value.trim() || tile.speakText),
     };
@@ -1722,15 +1796,22 @@ el.resetCustomBoardBtn.addEventListener('click', async () => {
   }
 });
 
-el.recordBtn.addEventListener('click', async () => {
+async function handleToggleRecording() {
   const res = await window.auraVoice.toggleRecording();
   if (res?.ok) {
+    state.recording = Boolean(res.recording);
+    syncRecordingButtonsUi();
     if (res.recording) showToast('Recording numeric EAR signals only (no video/frames)');
     else {
       showToast(`Saved ${res.count} numeric frames to data/recordings/`);
       if (res.recordings) populateRecordingsDropdown(res.recordings);
     }
   }
+}
+
+el.recordBtn.addEventListener('click', () => void handleToggleRecording());
+el.modalStopRecBtn.addEventListener('click', () => {
+  if (state.recording) void handleToggleRecording();
 });
 
 el.deleteDataBtn.addEventListener('click', async () => {

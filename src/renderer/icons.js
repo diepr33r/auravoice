@@ -107,6 +107,27 @@ export function iconForTone(toneId) {
 }
 
 /**
+ * Curated SVG icon options for the Caregiver Custom Board Editor dropdown.
+ */
+export const CUSTOM_TILE_ICON_OPTIONS = Object.freeze([
+  { id: 'bed', label: 'Bed / Pillow' },
+  { id: 'sun', label: 'Light / Sun' },
+  { id: 'thermometer', label: 'Temp / Cold' },
+  { id: 'music', label: 'Music' },
+  { id: 'phone', label: 'Phone / Call' },
+  { id: 'glasses', label: 'Glasses' },
+  { id: 'moon', label: 'Rest / Sleep' },
+  { id: 'droplet', label: 'Water / Drink' },
+  { id: 'heart', label: 'Care / Thanks' },
+  { id: 'clock', label: 'Wait / Time' },
+  { id: 'smile', label: 'Happy / Smile' },
+  { id: 'checkCircle', label: 'Yes / Check' },
+  { id: 'alertTriangle', label: 'Discomfort' },
+  { id: 'bellRing', label: 'Chime / Bell' },
+  { id: 'message', label: 'Message' },
+]);
+
+/**
  * Map any 3x3 phrase tile (preserving boards.json schema untouched) to a large,
  * high-recognition SVG icon silhouette.
  */
@@ -115,6 +136,9 @@ export function iconForTile(tile) {
   if (tile.action === 'alert') return 'bellRing';
   if (tile.action === 'spell') return 'keyboard';
   if (tile.action === 'undo') return 'undo';
+
+  // Explicit caregiver-chosen SVG icon key (Custom Board dropdown)
+  if (tile.icon && ICON_PATHS[tile.icon]) return tile.icon;
 
   const id = String(tile.id || '').toLowerCase();
   const label = String(tile.label || '').toLowerCase();

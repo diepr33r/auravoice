@@ -36,6 +36,14 @@ export class BlinkStatsTracker {
   }
 
   /**
+   * Clear recent Undo history between ABBA Test Mode blocks while strictly
+   * preserving the 60s rolling natural-blink window (`this._blinks`).
+   */
+  clearUndos() {
+    this._undos = [];
+  }
+
+  /**
    * Mark observation start so rate calculation has an accurate elapsed denominator.
    */
   tick(timestampMs) {

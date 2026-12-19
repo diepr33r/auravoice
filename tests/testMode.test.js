@@ -157,3 +157,49 @@ test('LocalStore saves and deletes Test Mode sessions alongside settings cleanly
     if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('TestSessionRunner subtracts Pause duration from selectionTimeMs and attributes reflexive Undo to trial k-1', () => {
+  let seq = 0;
+  const detRng = () => {
+    seq = (seq + 0.41) % 1;
+    return seq;
+  };
+
+  const runner = new TestSessionRunner({
+    mode: 'comfort',
+    condition: 'extended',
+    metricsMode: 'all',
+    totalTrials: 3,
+    candidateTiles: SAMPLE_TILES,
+    rng: detRng,
+  });
+
+  // Trial 1: start at t0, run 1000ms, pause for 15000ms, resume, then pick WRONG tile 800ms later -> net 1800ms
+  const t0 = runner.trialStartedAtMs;
+  runner.pauseTrial(t0 + 1000);
+  runner.resumeTrial(t0 + 16000);
+  const wrong1 = runner.candidateTiles.find((x) => x.id !== runner.currentTarget.id);
+  const r1 = runner.recordSelection(wrong1, { scanIntervalMs: 1600, minSelectMs: 600 }, t0 + 16800);
+  assert.equal(r1.trial.correct, false);
+  assert.equal(r1.trial.selectionTimeMs, 1800, 'Paused time (15s) must be subtracted cleanly');
+  assert.equal(r1.trial.undoCount, 0);
+
+  // Reflexive Undo 2 seconds after Trial 1 error -> must be attributed to Trial 1 (k - 1), NOT Trial 2!
+  const slot1 = runner.recordUndo(t0 + 18800);
+  assert.equal(slot1, 'previous');
+  assert.equal(runner.trials[0].undoCount, 1);
+  assert.equal(runner.undoCountThisTrial, 0);
+
+  // Trial 2: correct selection (clears lastErrorAtMs)
+  const r2 = runner.recordSelection(runner.currentTarget, { scanIntervalMs: 1800, minSelectMs: 640 }, t0 + 20800);
+  assert.equal(r2.trial.correct, true);
+  assert.equal(r2.trial.undoCount, 0);
+
+  // Non-reflexive Undo during Trial 3 (previous trial was correct) -> attributed to Trial 3 (current)
+  const slot3 = runner.recordUndo(t0 + 22000);
+  assert.equal(slot3, 'current');
+  const r3 = runner.recordSelection(runner.currentTarget, { scanIntervalMs: 1900, minSelectMs: 660 }, t0 + 23000);
+  assert.equal(r3.completed, true);
+  assert.equal(r3.trial.undoCount, 1);
+  assert.equal(r3.session.summary.totalUndos, 2);
+});

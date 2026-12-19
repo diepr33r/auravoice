@@ -272,3 +272,118 @@ test('CalibrationSession derives personalized EAR thresholds and falls back safe
   assert.equal(fb.closeThreshold, 0.110);
   assert.equal(fb.openThreshold, 0.140);
 });
+
+test('ABBA block isolation: clearUndos() & resetSmoothing() prevent carryover while preserving blinks & vitals anchor', () => {
+  const stats = new BlinkStatsTracker({
+    baseline: { baselineBlinkRatePerMin: 15, baselineBlinkDurationMs: 200 },
+    minObservationMs: 10_000,
+  });
+  stats.tick(0);
+  stats.recordNaturalBlink(210, 4000);
+  stats.recordNaturalBlink(220, 8000);
+  stats.recordNaturalBlink(205, 12000);
+  stats.recordUndo(12500);
+  stats.recordUndo(13000);
+  assert.equal(stats.getStats(13500).recentUndoCount, 2);
+
+  const pace = new ComfortPaceEngine({ mode: 'comfort', baseScanIntervalMs: 1600, baseMinSelectMs: 600 });
+  pace.setSessionStartVitals({ breathingRate: 14, pulseRate: 70, hrvRmssd: 50 });
+
+  for (let i = 0; i < 10; i += 1) {
+    pace.evaluate({ blinkStats: stats.getStats(13500) });
+  }
+  assert.ok(pace.evaluate({ blinkStats: stats.getStats(13500) }).scanIntervalMs > 1600);
+
+  // Prepare next ABBA block: clear Undos & EMA smoothing ONLY
+  stats.clearUndos();
+  pace.resetSmoothing();
+
+  const nextSnap = stats.getStats(14000);
+  assert.equal(nextSnap.recentUndoCount, 0, 'Undos must be cleared between blocks');
+  assert.equal(nextSnap.blinkCountInWindow, 3, 'Rolling 60s natural blinks must be preserved');
+  assert.equal(pace._sessionStartVitals.pulseRate, 70, 'Session vitals anchor must be preserved');
+
+  const freshEval = pace.evaluate({ blinkStats: nextSnap });
+  assert.equal(freshEval.scanIntervalMs, 1600, 'EMA carryover must be cleared at block start');
+  assert.equal(freshEval.minSelectMs, 600);
+});
+
+test('ReadinessTracker expires stale vitals after slowStaleMs and drops immediately on kNoFaceFound / kChestNotVisible', () => {
+  const tracker = new ReadinessTracker({ metricsMode: 'all', fastStaleMs: 4000, slowStaleMs: 18000 });
+  tracker.updateValidation({ ok: true, codeName: 'kOk', timestampMs: 1000 });
+
+  // Receive fresh vitals at t = 1000ms
+  const r1 = tracker.updateFrame({
+    timestampMs: 1000,
+    ear: 0.23,
+    landmarksStable: true,
+    expressions: { stable: true, scores: { NEUTRAL: 90 } },
+    breathingRate: { value: 15, stable: true, confidence: 80 },
+    breathingTrace: { value: 0.5, stable: true },
+    pulseRate: { value: 72, stable: true, confidence: 90 },
+    hrv: { rmssd: 45, stable: true, confidence: 80 },
+  });
+  assert.equal(r1.breathing.ready, true);
+  assert.equal(r1.pulse.ready, true);
+  assert.equal(r1.hrv.ready, true);
+
+  // Keep sending face-only frames with NULL vitals (no stale caching) past slowStaleMs (t = 20000ms)
+  const rStale = tracker.updateFrame({
+    timestampMs: 20000,
+    ear: 0.23,
+    landmarksStable: true,
+    expressions: { stable: true, scores: { NEUTRAL: 90 } },
+    breathingRate: null,
+    breathingTrace: null,
+    pulseRate: null,
+    hrv: null,
+  });
+  assert.equal(rStale.ear.ready, true);
+  assert.equal(rStale.breathing.status, SIGNAL_STATUS.WARMING_UP);
+  assert.equal(rStale.pulse.status, SIGNAL_STATUS.WARMING_UP);
+  assert.equal(rStale.hrv.status, SIGNAL_STATUS.WARMING_UP);
+
+  // Fresh vitals again, then immediate kChestNotVisible & kNoFaceFound checks
+  tracker.updateFrame({
+    timestampMs: 21000,
+    ear: 0.23,
+    landmarksStable: true,
+    breathingRate: { value: 15, stable: true, confidence: 80 },
+    pulseRate: { value: 72, stable: true, confidence: 90 },
+    hrv: { rmssd: 45, stable: true, confidence: 80 },
+  });
+  tracker.updateValidation({ ok: false, codeName: 'kChestNotVisible', timestampMs: 21100 });
+  const rNoChest = tracker.getSnapshot(21100);
+  assert.equal(rNoChest.ear.status, SIGNAL_STATUS.READY);
+  assert.equal(rNoChest.breathing.status, SIGNAL_STATUS.WARMING_UP);
+  assert.equal(rNoChest.pulse.status, SIGNAL_STATUS.WARMING_UP);
+
+  tracker.updateValidation({ ok: false, codeName: 'kNoFaceFound', timestampMs: 21200 });
+  const rNoFace = tracker.getSnapshot(21200);
+  assert.equal(rNoFace.ear.status, SIGNAL_STATUS.NO_FACE);
+  assert.equal(rNoFace.expressions.status, SIGNAL_STATUS.NO_FACE);
+});
+
+test('ComfortPaceEngine honors custom baseMinSelectMs slider below 600ms (e.g. 450ms -> 800ms)', () => {
+  const pace = new ComfortPaceEngine({
+    mode: 'comfort',
+    baseScanIntervalMs: 1600,
+    baseMinSelectMs: 450,
+    maxSelectCeilingMs: 800,
+  });
+
+  // At baseline, minSelectMs stays at 450ms (NOT forced up to 600ms)
+  const steady = pace.evaluate({
+    blinkStats: { rateReady: true, durationReady: true, rateDeltaPct: 0, durationDeltaPct: 0, recentUndoCount: 0 },
+  });
+  assert.equal(steady.minSelectMs, 450);
+
+  // Under elevated blink-timing shift, scales smoothly between 450ms and 800ms
+  let adapted = steady;
+  for (let i = 0; i < 12; i += 1) {
+    adapted = pace.evaluate({
+      blinkStats: { rateReady: true, durationReady: true, rateDeltaPct: 60, durationDeltaPct: 70, recentUndoCount: 1 },
+    });
+  }
+  assert.ok(adapted.minSelectMs > 550 && adapted.minSelectMs <= 800);
+});

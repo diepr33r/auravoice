@@ -98,6 +98,18 @@ export class ComfortPaceEngine {
   }
 
   /**
+   * Reset EMA smoothing & active scan/hold outputs back to base between ABBA
+   * Test Mode blocks while strictly preserving `_sessionStartVitals` anchors.
+   */
+  resetSmoothing() {
+    this._emaFastScore = 0;
+    this._emaDurationScore = 0;
+    this._emaSlowDrift = 0;
+    this._currentScanMs = this.config.baseScanIntervalMs;
+    this._currentSelectMs = this.config.baseMinSelectMs;
+  }
+
+  /**
    * Optionally seed slow-signal session-start anchors from F2 calibration.
    */
   setSessionStartVitals({ breathingRate = null, pulseRate = null, hrvRmssd = null } = {}) {
@@ -267,15 +279,15 @@ export class ComfortPaceEngine {
       cfg.maxScanIntervalMs
     );
 
-    // minSelectMs stays tightly bounded (600ms -> 800ms) so holds never feel strained
-    // and never drift close to the 3000ms pause hold.
+    // minSelectMs honors user's baseMinSelectMs slider (400..1200ms) as floor and
+    // stays bounded at max(selectBase, maxSelectCeilingMs) (default 800ms).
     const selectDriver = clamp01(this._emaDurationScore * 0.8 + undoSelectMargin);
-    const selectBase = Math.max(cfg.minSelectFloorMs, cfg.baseMinSelectMs);
+    const selectBase = cfg.baseMinSelectMs;
     const selectCeiling = Math.max(selectBase, cfg.maxSelectCeilingMs);
     const selectHeadroom = Math.max(0, selectCeiling - selectBase);
     const targetSelectMs = clamp(
       selectBase + selectDriver * selectHeadroom,
-      cfg.minSelectFloorMs,
+      selectBase,
       selectCeiling
     );
 

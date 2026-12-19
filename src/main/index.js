@@ -36,6 +36,7 @@ let mainWindow = null;
 let activeSource = null;
 let activeMode = 'off'; // 'off' | 'live' | 'mock' | 'replay'
 let activeMetricsMode = 'face';
+let activeCameraId = null;
 let isPaused = false;
 let lastFramePushMs = 0;
 let lastPaceEvalMs = 0;
@@ -179,7 +180,42 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
   });
 
   source.on('validation', (validationPayload) => {
+    const tsMs = validationPayload.timestampMs || Date.now();
     readinessTracker.updateValidation(validationPayload);
+
+    // Prevent auto-scan freeze (`isEyeHeld = true`) & stale Bio-HUD badges when face/chest is lost
+    if (!validationPayload.ok) {
+      detector.reset();
+      prevEyeClosed = false;
+      expressionTone.clearEyeCloseAnchor();
+      const readiness = readinessTracker.getSnapshot(tsMs);
+      const statsSnap = blinkStats.getStats(tsMs);
+      const liveTone = expressionTone.getToneAt(tsMs);
+      sendToRenderer('auravoice:signal-state', {
+        mode,
+        metricsMode: activeMetricsMode,
+        paused: isPaused,
+        calibrating: calibration.isActive,
+        ear: null,
+        closeThreshold: detector.config.closeThreshold,
+        openThreshold: detector.config.openThreshold,
+        landmarksCount: 0,
+        landmarksStable: false,
+        sdkBlinking: false,
+        breathingTraceValue: null,
+        readiness,
+        blinkStats: statsSnap,
+        comfortPace: latestComfortOutput,
+        liveTone,
+        stage: 'idle',
+        closed: false,
+        holdMs: 0,
+        selectProgress: 0,
+        pauseProgress: 0,
+        replayProgress: null,
+      });
+    }
+
     sendToRenderer('auravoice:session-status', {
       mode,
       paused: isPaused,
@@ -388,10 +424,11 @@ function registerIpcHandlers() {
       if (!apiKey) {
         return { ok: false, error: 'Missing valid SMARTSPECTRA_API_KEY in .env.' };
       }
+      activeCameraId = options.cameraId || null;
       const adapter = new SmartSpectraAdapter({
         apiKey,
         metricsMode: requestedMetricsMode,
-        cameraId: options.cameraId || null,
+        cameraId: activeCameraId,
       });
       wireSignalSource(adapter, 'live', requestedMetricsMode);
       try {
@@ -414,11 +451,20 @@ function registerIpcHandlers() {
       wireSignalSource(replayer, 'replay', 'face');
       try {
         await replayer.start();
+        if (replayer.metricsMode && replayer.metricsMode !== activeMetricsMode) {
+          activeMetricsMode = replayer.metricsMode;
+          readinessTracker.setMetricsMode(activeMetricsMode);
+        }
       } catch (err) {
         await stopActiveSource();
         return { ok: false, error: err.message };
       }
-      return { ok: true, mode: 'replay', fileName: path.basename(options.replayPath) };
+      return {
+        ok: true,
+        mode: 'replay',
+        metricsMode: activeMetricsMode,
+        fileName: path.basename(options.replayPath),
+      };
     }
 
     // Default: Mock Mode (zero camera / zero API key required).
@@ -526,7 +572,11 @@ function registerIpcHandlers() {
       const apiKey = getApiKey();
       if (!apiKey) return { ok: false, error: 'Missing API key.' };
       await stopActiveSource();
-      const adapter = new SmartSpectraAdapter({ apiKey, metricsMode: normalized });
+      const adapter = new SmartSpectraAdapter({
+        apiKey,
+        metricsMode: normalized,
+        cameraId: activeCameraId,
+      });
       wireSignalSource(adapter, 'live', normalized);
       try {
         adapter.start();
@@ -538,6 +588,47 @@ function registerIpcHandlers() {
     }
 
     return { ok: true, metricsMode: normalized };
+  });
+
+  /**
+   * Prepare clean per-block state between ABBA Test Mode blocks:
+   *   - Clears recent Undos & resets Comfort Pace EMA smoothing back to base
+   *   - Auto-unpauses if paused so Trial 1 clock starts cleanly
+   *   - Strictly preserves live camera, ReadinessTracker warmup (75s), rolling blink window,
+   *     `_sessionStartVitals`, and any active SignalRecorder stream.
+   */
+  ipcMain.handle('auravoice:prepare-test-block', (_event, options = {}) => {
+    const normalizedMode = options.mode === 'fixed' ? 'fixed' : 'comfort';
+    currentSettings = store.saveSettings({ paceMode: normalizedMode });
+    blinkStats.clearUndos();
+    comfortPace.setMode(normalizedMode);
+    comfortPace.resetSmoothing();
+    detector.reset();
+    prevEyeClosed = false;
+
+    if (isPaused) {
+      isPaused = false;
+      sendToRenderer('auravoice:session-status', {
+        mode: activeMode,
+        paused: false,
+        recording: recorder.isRecording,
+      });
+    }
+
+    const evalOut = evaluateComfortPaceNow();
+    store.appendEvent({
+      type: 'test_block_prepared',
+      mode: normalizedMode,
+      condition: options.condition || 'fresh',
+      metricsMode: activeMetricsMode,
+    });
+    return {
+      ok: true,
+      mode: normalizedMode,
+      paused: isPaused,
+      metricsMode: activeMetricsMode,
+      comfortPace: evalOut.pace,
+    };
   });
 
   ipcMain.handle('auravoice:save-test-session', (_event, session) => {

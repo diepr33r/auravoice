@@ -24,6 +24,7 @@ function parseArgs(argv) {
   const opts = {
     inputs: [],
     replayAblation: null,
+    baselinePath: null,
     outSvg: path.resolve('docs', 'charts', 'ab-results.svg'),
     outMd: null,
     help: false,
@@ -39,6 +40,8 @@ function parseArgs(argv) {
       opts.outMd = path.resolve(argv[++i]);
     } else if (arg === '--replay-ablation' && argv[i + 1]) {
       opts.replayAblation = path.resolve(argv[++i]);
+    } else if (arg === '--baseline' && argv[i + 1]) {
+      opts.baselinePath = path.resolve(argv[++i]);
     } else if (!arg.startsWith('-')) {
       opts.inputs.push(path.resolve(arg));
     }
@@ -60,6 +63,8 @@ Usage:
 Options:
   --replay-ablation <file.jsonl>  Simulate Face-Only vs Full Vitals ComfortPaceEngine
                                   side-by-side on a recorded numeric JSONL file
+  --baseline <settings.json>      Optional baseline JSON (default: auto-loads data/settings.json
+                                  if present, otherwise falls back to Phase 0 defaults)
   --out-svg <path>                Output SVG chart path (default: docs/charts/ab-results.svg)
   --out-md <path>                 Optional Markdown report output path
   -h, --help                      Show this help
@@ -384,22 +389,69 @@ export function formatMarkdownSummary(summary) {
   return `${lines.join('\n')}\n`;
 }
 
+function loadAblationBaseline(baselinePath = null) {
+  const candidate = baselinePath ? path.resolve(baselinePath) : path.resolve('data', 'settings.json');
+  if (fs.existsSync(candidate)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      const b = parsed?.baseline || (parsed?.closeThreshold ? parsed : null);
+      if (b && typeof b === 'object') {
+        return {
+          source: path.relative(process.cwd(), candidate) || candidate,
+          closeThreshold: Number(b.closeThreshold) || 0.110,
+          openThreshold: Number(b.openThreshold) || 0.140,
+          baselineBlinkRatePerMin: Number(b.baselineBlinkRatePerMin) || 15,
+          baselineBlinkDurationMs: Number(b.baselineBlinkDurationMs) || 220,
+          baselineBreathingAmplitude: b.baselineBreathingAmplitude ?? null,
+          sessionVitalsAnchor: b.sessionVitalsAnchor ?? null,
+        };
+      }
+    } catch {
+      // Fall back cleanly to Phase 0 defaults
+    }
+  }
+  return {
+    source: 'Phase 0 default',
+    closeThreshold: 0.110,
+    openThreshold: 0.140,
+    baselineBlinkRatePerMin: 15,
+    baselineBlinkDurationMs: 220,
+    baselineBreathingAmplitude: null,
+    sessionVitalsAnchor: null,
+  };
+}
+
 /**
  * Run a deterministic side-by-side ablation simulation of ComfortPaceEngine
  * (`metricsMode = 'face'` vs `metricsMode = 'all'`) on the exact same recorded JSONL file.
  */
-export async function runReplayAblation(filePath) {
+export async function runReplayAblation(filePath, { baselinePath = null } = {}) {
   const frames = await loadRecordingFrames(filePath);
   if (frames.length === 0) {
     throw new Error(`No valid signal frames found in ${path.basename(filePath)}`);
   }
 
+  const baseline = loadAblationBaseline(baselinePath);
+
   const simulateArm = (metricsMode) => {
-    const detector = new LongBlinkDetector();
+    const detector = new LongBlinkDetector({
+      closeThreshold: baseline.closeThreshold,
+      openThreshold: baseline.openThreshold,
+    });
     const readiness = new ReadinessTracker({ metricsMode });
-    const blinkStats = new BlinkStatsTracker();
-    const breathingDet = new BreathingIrregularityDetector();
+    const blinkStats = new BlinkStatsTracker({
+      baseline: {
+        baselineBlinkRatePerMin: baseline.baselineBlinkRatePerMin,
+        baselineBlinkDurationMs: baseline.baselineBlinkDurationMs,
+      },
+    });
+    const breathingDet = new BreathingIrregularityDetector({
+      baselineAmplitude: baseline.baselineBreathingAmplitude,
+    });
     const pace = new ComfortPaceEngine({ mode: 'comfort', baseScanIntervalMs: 1600, baseMinSelectMs: 600 });
+    if (baseline.sessionVitalsAnchor) {
+      pace.setSessionStartVitals(baseline.sessionVitalsAnchor);
+    }
 
     readiness.updateValidation({ ok: true, codeName: 'kOk', timestampMs: frames[0].timestampMs });
 
@@ -477,6 +529,7 @@ export async function runReplayAblation(filePath) {
 
   return {
     fileName: path.basename(filePath),
+    baseline,
     faceOnly: simulateArm('face'),
     fullVitals: simulateArm('all'),
   };
@@ -485,9 +538,14 @@ export async function runReplayAblation(filePath) {
 export function formatReplayAblationMarkdown(res) {
   const f = res.faceOnly;
   const a = res.fullVitals;
+  const b = res.baseline;
+  const baselineDesc = b
+    ? `${b.source} (close ${b.closeThreshold.toFixed(3)} / open ${b.openThreshold.toFixed(3)} · ${b.baselineBlinkRatePerMin}/m · ${b.baselineBlinkDurationMs}ms)`
+    : 'Phase 0 default';
   const lines = [
     `## Replay Ablation Report: Face-Only vs Full Presage Vitals`,
     `- **Recording:** \`${res.fileName}\` (${f.frameCount} numeric frames · ${f.durationSec}s · ${f.shortBlinks} natural blinks · ${f.longSelects} deliberate long blinks)`,
+    `- **Baseline Used:** ${baselineDesc}`,
     '',
     '| Arm | Avg Scan (ms) | Peak Scan (ms) | Avg Hold (ms) | Peak Hold (ms) | Pace Adj. Rate | Breathing READY | Pulse READY | HRV READY | Vitals Active in Pacing |',
     '| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |',
@@ -678,7 +736,9 @@ async function main() {
       console.error(`Replay file not found: ${opts.replayAblation}`);
       process.exit(1);
     }
-    const ablationRes = await runReplayAblation(opts.replayAblation);
+    const ablationRes = await runReplayAblation(opts.replayAblation, {
+      baselinePath: opts.baselinePath,
+    });
     const md = formatReplayAblationMarkdown(ablationRes);
     console.log(md);
     if (opts.outMd) {

@@ -207,13 +207,17 @@ export class SignalReplayer extends EventEmitter {
     this._index = 0;
     this._baseOriginMs = this._frames[0].timestampMs;
     this._wallStartMs = Date.now();
+    this.hasVitals = this._frames.some(
+      (f) => f.breathingTrace || f.breathingRate || f.pulseRate || f.hrv
+    );
+    this.metricsMode = this.hasVitals ? 'all' : 'face';
 
     this.emit('status', {
       source: 'replay',
       status: 3,
       statusName: 'kRunning',
       cameraActive: false,
-      metricsMode: 'replay',
+      metricsMode: this.metricsMode,
       fileName: path.basename(this.filePath),
       totalFrames: this._frames.length,
     });

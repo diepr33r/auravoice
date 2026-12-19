@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('auraVoice', {
   setToneOverride: (override) => ipcRenderer.invoke('auravoice:set-tone-override', override),
 
   // Phase 3: F9 Test Mode Sessions & CSV Export
+  prepareTestBlock: (options) => ipcRenderer.invoke('auravoice:prepare-test-block', options),
   saveTestSession: (session) => ipcRenderer.invoke('auravoice:save-test-session', session),
   exportTestCsv: (sessions) => ipcRenderer.invoke('auravoice:export-test-csv', sessions),
 

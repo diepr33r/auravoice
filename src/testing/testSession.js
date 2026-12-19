@@ -190,6 +190,9 @@ export class TestSessionRunner {
     this.trials = [];
     this.currentTarget = null;
     this.trialStartedAtMs = Date.now();
+    this.pausedAccumMs = 0;
+    this.pauseStartedAtMs = null;
+    this.lastErrorAtMs = null;
     this.undoCountThisTrial = 0;
     this.completed = false;
 
@@ -208,13 +211,46 @@ export class TestSessionRunner {
     const idx = Math.floor(this._rng() * pool.length) % pool.length;
     this.currentTarget = pool[idx];
     this.trialStartedAtMs = nowMs;
+    this.pausedAccumMs = 0;
+    this.pauseStartedAtMs = null;
     this.undoCountThisTrial = 0;
   }
 
-  recordUndo() {
-    if (!this.completed) {
-      this.undoCountThisTrial += 1;
+  /**
+   * Freeze trial elapsed clock while the user is paused so Pause never
+   * creates artificial latency outliers in Avg Time to Speak.
+   */
+  pauseTrial(nowMs = Date.now()) {
+    if (this.completed || this.pauseStartedAtMs !== null) return;
+    this.pauseStartedAtMs = nowMs;
+  }
+
+  resumeTrial(nowMs = Date.now()) {
+    if (this.completed || this.pauseStartedAtMs === null) return;
+    this.pausedAccumMs += Math.max(0, nowMs - this.pauseStartedAtMs);
+    this.pauseStartedAtMs = null;
+  }
+
+  /**
+   * Attribute Undo transparently:
+   *   - If the immediately preceding trial (k - 1) was an error within the last 8 seconds,
+   *     attribute this reflexive Undo to trial k - 1 (and return 'previous').
+   *   - Otherwise attribute it to the current trial k (and return 'current').
+   */
+  recordUndo(nowMs = Date.now()) {
+    if (this.completed) return null;
+    const prev = this.trials[this.trials.length - 1];
+    if (
+      prev &&
+      prev.correct === false &&
+      typeof this.lastErrorAtMs === 'number' &&
+      nowMs - this.lastErrorAtMs <= 8000
+    ) {
+      prev.undoCount = (Number(prev.undoCount) || 0) + 1;
+      return 'previous';
     }
+    this.undoCountThisTrial += 1;
+    return 'current';
   }
 
   /**
@@ -225,9 +261,15 @@ export class TestSessionRunner {
       return { recorded: false, completed: this.completed, trial: null, session: null };
     }
 
+    if (this.pauseStartedAtMs !== null) {
+      this.resumeTrial(nowMs);
+    }
+
     const trialIndex = this.trials.length + 1;
-    const selectionTimeMs = Math.max(0, Math.round(nowMs - this.trialStartedAtMs));
+    const rawElapsedMs = Math.max(0, nowMs - this.trialStartedAtMs);
+    const selectionTimeMs = Math.max(0, Math.round(rawElapsedMs - this.pausedAccumMs));
     const correct = selectedTile.id === this.currentTarget.id;
+    this.lastErrorAtMs = correct ? null : nowMs;
 
     const scanIntervalMs = telemetry.scanIntervalMs ?? null;
     const minSelectMs = telemetry.minSelectMs ?? null;
