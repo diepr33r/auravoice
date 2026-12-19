@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="480" viewBox="0 0 1240 480" role="img" aria-label="AuraVoice Controlled Self-Benchmark (N=1) Results">
+<defs>
+  <pattern id="fixedHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="6" height="6" fill="#34322e"/>
+    <line x1="0" y1="0" x2="0" y2="6" stroke="#8d887f" stroke-width="1.5"/>
+  </pattern>
+</defs>
+<rect width="1240" height="480" rx="16" fill="#121211"/>
+<text x="32" y="40" fill="#f0ece4" font-family="Segoe UI, system-ui, sans-serif" font-size="21" font-weight="600">AuraVoice Controlled Self-Benchmark (N=1): Fixed Pace vs Comfort Pace</text>
+<text x="32" y="64" fill="#9c968c" font-family="Segoe UI, system-ui, sans-serif" font-size="13">ABBA / BAAB counterbalanced study · 200 total trials · Single local @smartspectra/node-sdk pipeline</text>
+<rect x="922" y="22" width="14" height="14" rx="3" fill="url(#fixedHatch)" stroke="#8d887f" stroke-width="1"/>
+<text x="944" y="34" fill="#beb8ae" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="500">Fixed Pace</text>
+<rect x="1050" y="22" width="14" height="14" rx="3" fill="#34c6b8"/>
+<text x="1072" y="34" fill="#f0ece4" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="500">Comfort Pace</text>
+<rect x="32" y="96" width="278" height="292" rx="12" fill="#181816" stroke="rgba(240,236,228,0.16)" stroke-width="1"/>
+<text x="171" y="124" text-anchor="middle" fill="#f0ece4" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="500">Error rate (%) — lower is better</text>
+<line x1="52" y1="336.0" x2="290" y2="336.0" stroke="rgba(240,236,228,0.22)" stroke-width="1" stroke-dasharray="none"/>
+<line x1="52" y1="245.0" x2="290" y2="245.0" stroke="rgba(240,236,228,0.08)" stroke-width="1" stroke-dasharray="4,4"/>
+<line x1="52" y1="154.0" x2="290" y2="154.0" stroke="rgba(240,236,228,0.08)" stroke-width="1" stroke-dasharray="4,4"/>
+<rect x="71.8" y="154.0" width="34" height="182.0" rx="4" fill="url(#fixedHatch)" stroke="#8d887f" stroke-width="1"/>
+<text x="88.8" y="147.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">18%</text>
+<rect x="113.8" y="194.4" width="34" height="141.6" rx="4" fill="#34c6b8"/>
+<text x="130.8" y="187.4" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">14%</text>
+<text x="109.8" y="360" text-anchor="middle" fill="#beb8ae" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="500">Fresh</text>
+<rect x="194.2" y="174.2" width="34" height="161.8" rx="4" fill="url(#fixedHatch)" stroke="#8d887f" stroke-width="1"/>
+<text x="211.2" y="167.2" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">16%</text>
+<rect x="236.2" y="174.2" width="34" height="161.8" rx="4" fill="#34c6b8"/>
+<text x="253.2" y="167.2" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">16%</text>
+<text x="232.2" y="360" text-anchor="middle" fill="#beb8ae" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="500">Post-25m</text>
+<rect x="330" y="96" width="278" height="292" rx="12" fill="#181816" stroke="rgba(240,236,228,0.16)" stroke-width="1"/>
+<text x="469" y="124" text-anchor="middle" fill="#f0ece4" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="500">Avg time to speak (s)</text>
+<line x1="350" y1="336.0" x2="588" y2="336.0" stroke="rgba(240,236,228,0.22)" stroke-width="1" stroke-dasharray="none"/>
+<line x1="350" y1="245.0" x2="588" y2="245.0" stroke="rgba(240,236,228,0.08)" stroke-width="1" stroke-dasharray="4,4"/>
+<line x1="350" y1="154.0" x2="588" y2="154.0" stroke="rgba(240,236,228,0.08)" stroke-width="1" stroke-dasharray="4,4"/>
+<rect x="369.8" y="187.4" width="34" height="148.6" rx="4" fill="url(#fixedHatch)" stroke="#8d887f" stroke-width="1"/>
+<text x="386.8" y="180.4" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">7.79s</text>
+<rect x="411.8" y="154.0" width="34" height="182.0" rx="4" fill="#34c6b8"/>
+<text x="428.8" y="147.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">9.54s</text>
+<text x="407.8" y="360" text-anchor="middle" fill="#beb8ae" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="500">Fresh</text>
+<rect x="492.2" y="158.0" width="34" height="178.0" rx="4" fill="url(#fixedHatch)" stroke="#8d887f" stroke-width="1"/>
+<text x="509.2" y="151.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">9.33s</text>
+<rect x="534.2" y="159.7" width="34" height="176.3" rx="4" fill="#34c6b8"/>
+<text x="551.2" y="152.7" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">9.24s</text>
+<text x="530.2" y="360" text-anchor="middle" fill="#beb8ae" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="500">Post-25m</text>
+<rect x="628" y="96" width="278" height="292" rx="12" fill="#181816" stroke="rgba(240,236,228,0.16)" stroke-width="1"/>
+<text x="767" y="124" text-anchor="middle" fill="#f0ece4" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="500">Total undos — lower is better</text>
+<line x1="648" y1="336.0" x2="886" y2="336.0" stroke="rgba(240,236,228,0.22)" stroke-width="1" stroke-dasharray="none"/>
+<line x1="648" y1="245.0" x2="886" y2="245.0" stroke="rgba(240,236,228,0.08)" stroke-width="1" stroke-dasharray="4,4"/>
+<line x1="648" y1="154.0" x2="886" y2="154.0" stroke="rgba(240,236,228,0.08)" stroke-width="1" stroke-dasharray="4,4"/>
+<rect x="667.8" y="245.0" width="34" height="91.0" rx="4" fill="url(#fixedHatch)" stroke="#8d887f" stroke-width="1"/>
+<text x="684.8" y="238.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">1</text>
+<rect x="709.8" y="332.0" width="34" height="4.0" rx="4" fill="#34c6b8"/>
+<text x="726.8" y="325.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">0</text>
+<text x="705.8" y="360" text-anchor="middle" fill="#beb8ae" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="500">Fresh</text>
+<rect x="790.2" y="154.0" width="34" height="182.0" rx="4" fill="url(#fixedHatch)" stroke="#8d887f" stroke-width="1"/>
+<text x="807.2" y="147.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">2</text>
+<rect x="832.2" y="332.0" width="34" height="4.0" rx="4" fill="#34c6b8"/>
+<text x="849.2" y="325.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">0</text>
+<text x="828.2" y="360" text-anchor="middle" fill="#beb8ae" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="500">Post-25m</text>
+<rect x="926" y="96" width="278" height="292" rx="12" fill="#181816" stroke="rgba(240,236,228,0.16)" stroke-width="1"/>
+<text x="1065" y="124" text-anchor="middle" fill="#f0ece4" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="500">Pace adjustment rate (%)</text>
+<line x1="946" y1="336.0" x2="1184" y2="336.0" stroke="rgba(240,236,228,0.22)" stroke-width="1" stroke-dasharray="none"/>
+<line x1="946" y1="245.0" x2="1184" y2="245.0" stroke="rgba(240,236,228,0.08)" stroke-width="1" stroke-dasharray="4,4"/>
+<line x1="946" y1="154.0" x2="1184" y2="154.0" stroke="rgba(240,236,228,0.08)" stroke-width="1" stroke-dasharray="4,4"/>
+<rect x="965.8" y="332.0" width="34" height="4.0" rx="4" fill="url(#fixedHatch)" stroke="#8d887f" stroke-width="1"/>
+<text x="982.8" y="325.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">0%</text>
+<rect x="1007.8" y="194.9" width="34" height="141.1" rx="4" fill="#34c6b8"/>
+<text x="1024.8" y="187.9" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">62%</text>
+<text x="1003.8" y="360" text-anchor="middle" fill="#beb8ae" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="500">Fresh</text>
+<rect x="1088.2" y="332.0" width="34" height="4.0" rx="4" fill="url(#fixedHatch)" stroke="#8d887f" stroke-width="1"/>
+<text x="1105.2" y="325.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">0%</text>
+<rect x="1130.2" y="154.0" width="34" height="182.0" rx="4" fill="#34c6b8"/>
+<text x="1147.2" y="147.0" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="11" font-weight="500">80%</text>
+<text x="1126.2" y="360" text-anchor="middle" fill="#beb8ae" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="500">Post-25m</text>
+<rect x="32" y="408" width="1176" height="44" rx="10" fill="#181816" stroke="rgba(52,198,184,0.45)" stroke-width="1"/>
+<text x="620" y="435" text-anchor="middle" fill="#f0ece4" font-family="Cascadia Mono, Consolas, monospace" font-size="12.5" font-weight="500">Comfort Pace Live Adaptation — Fresh: scan 1822 ms · hold 631 ms   |   Extended (Post-25m): scan 1941 ms · hold 665 ms</text>
+</svg>
