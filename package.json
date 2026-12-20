@@ -2,7 +2,7 @@
   "name": "auravoice",
   "version": "0.1.0",
   "private": true,
-  "description": "Hands-free communication aid with fatigue-aware Comfort Pace powered by Presage SmartSpectra SDK",
+  "description": "Hands-free communication aid with selection-difficulty Comfort Pace powered by Presage SmartSpectra SDK",
   "type": "module",
   "main": "src/main/index.js",
   "scripts": {

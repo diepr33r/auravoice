@@ -50,6 +50,7 @@ let lastValidationSentCode = null;
 let lastValidationSentMs = 0;
 let hardLossSinceMs = null;
 let hardLossResetSent = false;
+let hardLossTimer = null;
 
 let currentSettings = store.loadSettings();
 const detector = new LongBlinkDetector({
@@ -115,6 +116,10 @@ function resetSignalPipeline(metricsMode = 'face') {
   lastValidationSentMs = 0;
   hardLossSinceMs = null;
   hardLossResetSent = false;
+  if (hardLossTimer) {
+    clearTimeout(hardLossTimer);
+    hardLossTimer = null;
+  }
   detector.reset();
   readinessTracker.setMetricsMode(metricsMode);
   readinessTracker.reset();
@@ -194,6 +199,46 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
     });
   });
 
+  const triggerHardLossReset = (tsMs) => {
+    if (hardLossResetSent || activeSource !== source) return;
+    hardLossResetSent = true;
+    if (hardLossTimer) {
+      clearTimeout(hardLossTimer);
+      hardLossTimer = null;
+    }
+    detector.reset();
+    prevEyeClosed = false;
+    expressionTone.clearEyeCloseAnchor();
+    const readiness = readinessTracker.getSnapshot(tsMs);
+    const statsSnap = blinkStats.getStats(tsMs);
+    const liveTone = expressionTone.getToneAt(tsMs);
+    const effThr = detector.getEffectiveThresholds();
+    sendToRenderer('auravoice:signal-state', {
+      mode,
+      metricsMode: activeMetricsMode,
+      paused: isPaused,
+      calibrating: calibration.isActive,
+      ear: null,
+      closeThreshold: effThr.closeThreshold,
+      openThreshold: effThr.openThreshold,
+      liveOpenEar: effThr.liveOpenEar,
+      landmarksCount: 0,
+      landmarksStable: false,
+      sdkBlinking: false,
+      breathingTraceValue: null,
+      readiness,
+      blinkStats: statsSnap,
+      comfortPace: latestComfortOutput,
+      liveTone,
+      stage: 'idle',
+      closed: false,
+      holdMs: 0,
+      selectProgress: 0,
+      pauseProgress: 0,
+      replayProgress: null,
+    });
+  };
+
   source.on('validation', (validationPayload) => {
     const tsMs = validationPayload.timestampMs || Date.now();
     const nowWall = Date.now();
@@ -209,44 +254,24 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
       if (hardLossSinceMs === null) {
         hardLossSinceMs = nowWall;
         hardLossResetSent = false;
+        if (hardLossTimer) clearTimeout(hardLossTimer);
+        hardLossTimer = setTimeout(() => {
+          hardLossTimer = null;
+          if (hardLossSinceMs !== null && !hardLossResetSent) {
+            triggerHardLossReset(Date.now());
+          }
+        }, HARD_LOSS_RESET_MS + 10);
       }
       if (!hardLossResetSent && nowWall - hardLossSinceMs >= HARD_LOSS_RESET_MS) {
-        hardLossResetSent = true;
-        detector.reset();
-        prevEyeClosed = false;
-        expressionTone.clearEyeCloseAnchor();
-        const readiness = readinessTracker.getSnapshot(tsMs);
-        const statsSnap = blinkStats.getStats(tsMs);
-        const liveTone = expressionTone.getToneAt(tsMs);
-        const effThr = detector.getEffectiveThresholds();
-        sendToRenderer('auravoice:signal-state', {
-          mode,
-          metricsMode: activeMetricsMode,
-          paused: isPaused,
-          calibrating: calibration.isActive,
-          ear: null,
-          closeThreshold: effThr.closeThreshold,
-          openThreshold: effThr.openThreshold,
-          liveOpenEar: effThr.liveOpenEar,
-          landmarksCount: 0,
-          landmarksStable: false,
-          sdkBlinking: false,
-          breathingTraceValue: null,
-          readiness,
-          blinkStats: statsSnap,
-          comfortPace: latestComfortOutput,
-          liveTone,
-          stage: 'idle',
-          closed: false,
-          holdMs: 0,
-          selectProgress: 0,
-          pauseProgress: 0,
-          replayProgress: null,
-        });
+        triggerHardLossReset(tsMs);
       }
     } else {
       hardLossSinceMs = null;
       hardLossResetSent = false;
+      if (hardLossTimer) {
+        clearTimeout(hardLossTimer);
+        hardLossTimer = null;
+      }
     }
 
     // Deduplicate validation IPC: send only on code change or every >= 500ms.
@@ -717,8 +742,15 @@ function registerIpcHandlers() {
     }
 
     fs.writeFileSync(targetPath, csv, 'utf8');
+    store.invalidateStatsCache();
     const rowCount = list.reduce((acc, s) => acc + (s.trials?.length || 0), 0);
-    return { ok: true, canceled: false, filePath: targetPath, rowCount };
+    return {
+      ok: true,
+      canceled: false,
+      filePath: targetPath,
+      rowCount,
+      storageStats: store.getStats(),
+    };
   });
 
   ipcMain.handle('auravoice:delete-all-data', async () => {
@@ -752,6 +784,7 @@ function registerIpcHandlers() {
   ipcMain.handle('auravoice:toggle-recording', async () => {
     if (recorder.isRecording) {
       const info = await recorder.stop();
+      store.invalidateStatsCache();
       sendToRenderer('auravoice:session-status', {
         mode: activeMode,
         paused: isPaused,
@@ -763,6 +796,7 @@ function registerIpcHandlers() {
         filePath: info.filePath,
         count: info.count,
         recordings: getAvailableRecordings(),
+        storageStats: store.getStats(),
       };
     }
     const filePath = recorder.start(activeMode || 'session');

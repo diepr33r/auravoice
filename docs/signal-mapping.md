@@ -6,13 +6,13 @@ All optical and physiological signals in AuraVoice originate from a **single loc
 
 | SmartSpectra SDK Signal | Cadence / Warmup | `READY` Gate | AuraVoice Parameter Controlled | Fallback When Not `READY` |
 | :--- | :--- | :--- | :--- | :--- |
-| `face.landmarks` (478 points → 6-pt EAR per eye) | ~30 Hz · Immediate (~1–2 s) | `landmarks.stable === true` & `validationStatus === kOk` | **Input channel:** deliberate long-blink selection (`0.60 s → 0.80 s`), `3.0 s` pause hold, and rolling natural blink-timing/rate proxies (`BlinkStatsTracker`) | Input paused safely (`NO_FACE` badge); no false triggers |
+| `face.landmarks` (478 points → 6-pt EAR per eye) | ~30 Hz · Immediate (~1–2 s) | `landmarks.stable === true` & `validationStatus === kOk` | **Input channel:** deliberate long-blink selection (default `0.70 s → 0.85 s`, configurable `0.40 s – 1.20 s`), `3.0 s` pause hold, and rolling natural blink-timing/rate proxies (`BlinkStatsTracker`) | Input paused safely (`NO_FACE` badge); no false triggers |
 | `face.expression` (`HAPPY`, `SURPRISE`, `NEUTRAL`) | ~30 Hz · Immediate (~1–2 s) | `expression.stable === true` | **Optional tone cue (F4):** aggregates the 1 s window *before* eye closure (`Warm / Curious / Calm` local TTS prosody) | Falls back cleanly to `Calm`; 1-click **Tone cue** override locks `Calm / Warm / Curious` anytime |
 | `breathing.upperTrace` | ~20–30 Hz · ~60–75 s warmup (Full Vitals Mode) | `metricsMode === 'all'` & `upperTrace.stable === true` | **Fast pacing proxy (F5):** `breathing steadiness` contributes up to 20% weight to easing `scanIntervalMs` (`1.2 s → 3.0 s`) | Strictly excluded (`FACE_ONLY_MODE` or `WARMING_UP`); never fabricated |
 | `breathing.rate` | ~0.2–1 Hz · ~60–75 s warmup (Full Vitals Mode) | `metricsMode === 'all'` & `rate.stable === true` | **Slow pacing proxy (F5):** `breathing session drift` vs user's own session start (part of bounded 22% Session Drift term on `scanIntervalMs`) | Strictly excluded until `READY` |
 | `cardio.pulseRate` | ~0.2–1 Hz · ~60–75 s warmup (Full Vitals Mode) | `metricsMode === 'all'` & `pulseRate.stable === true` | **Slow pacing proxy (F5):** `pulse session drift` vs user's own session start (bounded Session Drift term on `scanIntervalMs`) | Strictly excluded until `READY` |
 | `cardio.hrv` (`rmssd`) | ~0.2–1 Hz · ~60–75 s warmup (Full Vitals Mode) | `metricsMode === 'all'` & `hrv.stable === true` | **Slow pacing proxy (F5):** `HRV session drift` vs user's own session start (bounded Session Drift term on `scanIntervalMs`) | Strictly excluded until `READY` |
-| Interaction events (`Back / Undo`) | Event-driven (120 s window) | Always available locally | **Fast pacing proxy (F5):** `Undo cluster` slows `scanIntervalMs` and adds a bounded safety margin to `minSelectMs` (`<= 800 ms`) | Zero contribution when no recent undos |
+| Interaction events (`Back / Undo`) | Event-driven (120 s window) | Always available locally | **Fast pacing proxy (F5):** `Undo cluster` slows `scanIntervalMs` and adds a bounded safety margin to `minSelectMs` (`<= 850 ms` for `700 ms` default; `<= 800 ms` for `<= 600 ms` base) | Zero contribution when no recent undos |
 
 ## All-Lighting Resilience (3-Tier Fallback Architecture)
 
@@ -27,6 +27,6 @@ Real-world AAC users are not always in evenly lit offices. AuraVoice degrades gr
 ## Ergonomic Bounds & Non-Medical Scope
 
 - **`scanIntervalMs` (`1200 ms → 3000 ms`):** Primary Comfort Pace lever, smoothed via EMA (`alpha = 0.25`) with an `80 ms` hysteresis deadband so scan speed eases calmly without jitter.
-- **`minSelectMs` (`600 ms → 800 ms`):** Tightly capped at **`800 ms`** (`25 ms` hysteresis) to avoid forcing strained prolonged eye closures and to preserve a `>= 2200 ms` safety margin below the `3000 ms` pause-hold gesture.
+- **`minSelectMs` (default `700 ms → 850 ms`; `600 ms → 800 ms` when base `<= 600 ms`):** Raised post-benchmark from `600 ms` to `700 ms` with a tight ergonomic ceiling (`850 ms`, `25 ms` hysteresis) to eliminate accidental short-blink triggers while preserving a `>= 2150 ms` safety margin below the `3000 ms` pause-hold gesture.
 - **Manual Override:** Users or caregivers can lock **Fixed Pace** at any moment from the top bar or Settings.
 - **Non-Medical Disclaimer:** AuraVoice uses these signals strictly as **selection-difficulty pacing proxies** for hands-free communication comfort. It does not infer health status, stress, or clinical conditions, and is not a medical, diagnostic, or emergency device.

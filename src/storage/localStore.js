@@ -230,6 +230,10 @@ export class LocalStore {
     };
   }
 
+  invalidateStatsCache() {
+    this._statsCache = null;
+  }
+
   getStats() {
     if (!this._statsCache) {
       this._hydrateStatsCache();

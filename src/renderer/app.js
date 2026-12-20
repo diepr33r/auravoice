@@ -49,7 +49,7 @@ const state = {
   tooDarkSinceMs: null,
   lowLightDismissed: false,
   effectiveScanMs: 1600,
-  effectiveSelectMs: 600,
+  effectiveSelectMs: 700,
   baseBoards: [],
   defaultCustomBoardTiles: [],
   boards: [],
@@ -64,7 +64,7 @@ const state = {
   latestTelemetry: {
     metricsMode: 'face',
     scanIntervalMs: 1600,
-    minSelectMs: 600,
+    minSelectMs: 700,
     comfortAdjusted: false,
     blinkRatePerMin: null,
     avgBlinkDurationMs: null,
@@ -245,6 +245,11 @@ const SPELL_COMMAND_LABELS = Object.freeze({
 
 function clamp01(value) {
   return Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
+}
+
+function formatBaseSelectSec() {
+  const ms = state.settings?.detector?.minSelectMs || 700;
+  return `${(ms / 1000).toFixed(2)}s`;
 }
 
 function escapeHtml(str) {
@@ -883,7 +888,7 @@ async function startTestModeRun() {
     condition,
     metricsMode: state.latestTelemetry.metricsMode || state.settings?.metricsMode || 'face',
     baseScanIntervalMs: state.settings?.scanIntervalMs || 1600,
-    baseMinSelectMs: state.settings?.detector?.minSelectMs || 600,
+    baseMinSelectMs: state.settings?.detector?.minSelectMs || 700,
     totalTrials,
     candidateTiles: essentials.tiles,
   });
@@ -995,7 +1000,7 @@ function hasAnyModalOpen() {
 function syncSettingsControls() {
   if (!state.settings) return;
   const scanMs = state.settings.scanIntervalMs || 1600;
-  const blinkMs = state.settings.detector?.minSelectMs || 600;
+  const blinkMs = state.settings.detector?.minSelectMs || 700;
   const pauseMs = state.settings.detector?.pauseHoldMs || 3000;
 
   el.setScanMsSlider.value = String(scanMs);
@@ -1165,17 +1170,6 @@ function updatePauseUi() {
     : `${renderIcon('pause', { size: 15 })}<span>Pause</span><kbd>Space</kbd>`;
   updateCameraLed();
   highlightActiveScanSlot();
-}
-
-/**
- * Lightweight target highlight swap during Test Mode — toggles only the old & new
- * target tiles without wiping/rebuilding phraseGrid DOM (zero flicker, zero layout thrash).
- */
-function updateTestTargetHighlight() {
-  const targetId = state.activeTestRunner?.currentTarget?.id || null;
-  el.phraseGrid.querySelectorAll('.tile').forEach((tileEl) => {
-    tileEl.classList.toggle('test-target-hint', Boolean(targetId && tileEl.dataset.tileId === targetId));
-  });
 }
 
 function updateSimBarForMode(mode) {
@@ -1372,7 +1366,10 @@ function enterWorkspace(mode) {
   state.lowLightDismissed = false;
   state.scanIndex = 0;
   state.effectiveScanMs = state.settings?.scanIntervalMs || 1600;
-  state.effectiveSelectMs = state.settings?.detector?.minSelectMs || 600;
+  state.effectiveSelectMs = state.settings?.detector?.minSelectMs || 700;
+  if (!state.lastSpoken) {
+    el.listenerText.textContent = `Hold eyes closed for ${formatBaseSelectSec()} on any highlighted tile to speak`;
+  }
 
   el.consentScreen.classList.add('hidden');
   el.appWorkspace.classList.remove('hidden');
@@ -1448,7 +1445,7 @@ async function startSessionFlow(mode) {
   if (mode === 'mock') el.mockVitalsToggle.checked = resolvedMetricsMode === 'all';
 
   enterWorkspace(mode);
-  if (mode === 'live') showToast('Camera started locally — hold eyes closed 0.6s to select');
+  if (mode === 'live') showToast(`Camera started locally — hold eyes closed ${formatBaseSelectSec()} to select`);
   else if (mode === 'mock') showToast('Mock Mode active — try Spell, Call someone, Test Mode, or Settings');
   else if (mode === 'replay') showToast(`Replaying ${res.fileName}`);
 }
@@ -1499,7 +1496,7 @@ window.auraVoice.onSignalState((sig) => {
   if (state.screen === 'consent' && state.blinkConsentArmed) {
     el.blinkConsentHint.textContent = sig.closed
       ? `Blink-to-confirm holding: ${Math.round(sig.selectProgress * 100)}% (open eyes at 100% to agree)...`
-      : `Camera armed (EAR=${sig.ear ? sig.ear.toFixed(3) : '--'}). User: hold eyes closed for 0.6s to confirm consent.`;
+      : `Camera armed (EAR=${sig.ear ? sig.ear.toFixed(3) : '--'}). User: hold eyes closed for ${formatBaseSelectSec()} to confirm consent.`;
     return;
   }
 
@@ -1691,7 +1688,7 @@ el.armBlinkConsentBtn.addEventListener('click', async () => {
   el.setMetricsModeSelect.value = selectedMetricsMode;
   state.blinkConsentArmed = true;
   el.blinkConsentHint.textContent =
-    'Camera armed — user can hold eyes closed for 0.6s and reopen to confirm consent and enter AuraVoice.';
+    `Camera armed — user can hold eyes closed for ${formatBaseSelectSec()} and reopen to confirm consent and enter AuraVoice.`;
 });
 
 el.paceModeBtn.addEventListener('click', async () => {
@@ -1726,6 +1723,7 @@ el.exportCsvBtn.addEventListener('click', async () => {
     return;
   }
   if (!res.canceled) {
+    if (res.storageStats) updateStorageStats(res.storageStats);
     showToast(`Exported ${res.rowCount} trial(s) to ${res.filePath}`, 4500);
   }
 });
@@ -1812,17 +1810,6 @@ el.scanBoardSwitchToggle.addEventListener('change', () => {
   state.includeBoardSwitchInScan = el.scanBoardSwitchToggle.checked;
   if (!state.includeBoardSwitchInScan && state.scanIndex >= 9) state.scanIndex = 0;
   highlightActiveScanSlot();
-}
-
-/**
- * Lightweight target highlight swap during Test Mode — toggles only the old & new
- * target tiles without wiping/rebuilding phraseGrid DOM (zero flicker, zero layout thrash).
- */
-function updateTestTargetHighlight() {
-  const targetId = state.activeTestRunner?.currentTarget?.id || null;
-  el.phraseGrid.querySelectorAll('.tile').forEach((tileEl) => {
-    tileEl.classList.toggle('test-target-hint', Boolean(targetId && tileEl.dataset.tileId === targetId));
-  });
 });
 
 // Settings controls
@@ -1976,6 +1963,7 @@ async function handleToggleRecording() {
     else {
       showToast(`Saved ${res.count} numeric frames to data/recordings/`);
       if (res.recordings) populateRecordingsDropdown(res.recordings);
+      if (res.storageStats) updateStorageStats(res.storageStats);
     }
   }
 }

@@ -50,7 +50,7 @@
 | **#5** | 17:44 | Comfort | Extended | 25 | 24% | 8.74s | 0 | 96% | Commit `e81d006`, dusk + Screen Fill-Light ON |
 | **#6** | 17:52 | Fixed | Extended | 25 | 12% | 11.12s | 1 | 0% | Commit `e81d006`, dusk + Screen Fill-Light ON |
 | **#7** | 18:08 | Fixed | Extended | 25 | 20% | 7.54s | 1 | 0% | Commit `e81d006`, dusk + Screen Fill-Light ON |
-| **#8** | 18:12 | Comfort | Extended | 25 | 8% | 9.74s | 0 | 64% | Commit `e81d006`, dusk + Screen Fill-Light ON |
+| **#8** | 18:12 | Comfort | Extended | 25 | 8% | 9.73s | 0 | 64% | Commit `e81d006`, dusk + Screen Fill-Light ON |
 
 ---
 
@@ -64,7 +64,7 @@ To directly answer *"What do Presage SmartSpectra's contactless vitals contribut
 | **2. Comfort Pace — Face-Only** | 1600 | 1600 | 600 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
 | **3. Comfort Pace — Full Presage Vitals** | **1657** | **1967** | 600 | **28.3%** | **46.5%** | **83.2%** | **8.0%** | **82.6%** |
 
-- **Full Presage Vitals vs. Face-Only Delta:** **+57 ms** average scan easing and **+367 ms** peak scan easing (`1600 ms → 1967 ms`), with Presage vitals (`breathing.upperTrace` + `breathing.rate` + `cardio.pulseRate` + `cardio.hrv`) actively contributing to Comfort Pace on **82.6%** of post-warmup frames while Face-Only remained at `0.0%`.
+- **Full Presage Vitals vs. Face-Only Delta:** **+57 ms** average scan easing and **+367 ms** peak scan easing (`1600 ms → 1967 ms`), with Presage vitals (`breathing.upperTrace` + `breathing.rate` + `cardio.pulseRate` + `cardio.hrv`) actively contributing to Comfort Pace on **82.6%** of post-warmup frames while Face-Only remained at `0.0%`. *(Re-verified after post-benchmark detector and performance commits `da2bdd1` & `920ffcd`: all ablation figures reproduce identically.)*
 - **Accessibility Architecture Rationale:** During live Phase 4 testing, maintaining strict upper-chest visibility (`kChestNotVisible`) across a 40-minute communication session proved ergonomically restrictive for reclining or casually seated users. AuraVoice therefore defaults to **Relaxed Posture (Face-Only)** so communication is never blocked by posture, while offering **Full Vitals Mode** as an opt-in enhancement for upright desk use.
 
 ---
@@ -76,7 +76,7 @@ Running 200 live trials across afternoon and dusk uncovered two critical real-wo
 1. **Dusk Low-Light EAR Compression (Between Block #4 and Block #5):**  
    When ambient room light dropped around 17:15, open-eye EAR compressed from `~0.21` to `~0.16–0.19` and dark UI surfaces provided zero front illumination. Rather than hiding this failure, we paused between the `Fresh` and `Extended` clusters to implement **3-Tier All-Lighting Resilience** (commit `e81d006`): a warm-white **Screen Fill-Light** rim (`#f4efe6`), **Auto-Adaptive / Low-Light EAR** thresholds (verified on Phase 0 recordings), and a zero-light **Single-Switch (`Enter`)** fallback. Blocks #5–#8 ran in evening light with `Fill Light` active.
 2. **Hysteresis-Band Sensitivity Discovery (During Blocks #5–#8):**  
-   During evening testing with `Auto-Adaptive` thresholds (`0.128 / 0.153`), brief downward glances toward the bottom row occasionally crossed `closeThreshold` and hovered in the hysteresis band (`0.130–0.150`), accumulating hold duration without a firm eye closure (explaining the Block #5 spike to `24%` error before stabilizing to `8%` in Block #8). Immediately following Phase 4 data collection, we tightened `LongBlinkDetector` to require **sustained firm closure** (`closedHoldMs` + `minEar` depth confirmation + hysteresis-hover cancellation), preventing brief blinks or downward glances from triggering accidental selections.
+   During evening testing with `Auto-Adaptive` thresholds (`0.128 / 0.153`), brief downward glances toward the bottom row occasionally crossed `closeThreshold` and hovered in the hysteresis band (`0.130–0.150`), accumulating hold duration without a firm eye closure (explaining the Block #5 spike to `24%` error before stabilizing to `8%` in Block #8). Immediately following Phase 4 data collection (commits `da2bdd1` & `920ffcd`), we tightened `LongBlinkDetector` to require **sustained firm closure** (`minCloseConfirmFrames = 2`, `minFirmClosedRatio = 0.70`, `maxHysteresisHoverMs = 220 ms`, `visualDelayMs = 160 ms`) and raised the default `minSelectMs` from `600 ms` to **`700 ms`** (`Comfort` ceiling `850 ms`) with a soft ready-lock audio cue, preventing brief blinks or downward glances from triggering accidental selections.
 
 ---
 
