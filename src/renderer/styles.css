@@ -1669,7 +1669,7 @@ body.theme-high-contrast .tile.scan-active {
   z-index: 120;
   pointer-events: none;
 }
-.workspace:has(#simBar:not(.hidden)) .toast {
+body:has(#simBar:not(.hidden)) .toast {
   bottom: 92px;
 }
 

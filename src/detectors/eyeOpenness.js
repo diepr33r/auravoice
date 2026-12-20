@@ -6,9 +6,19 @@ export const RIGHT_EYE_INDICES = Object.freeze([362, 385, 387, 263, 373, 380]);
 
 const MIN_REQUIRED_LANDMARKS = 388;
 
+function isValidPoint(p) {
+  return (
+    Boolean(p) &&
+    typeof p.x === 'number' &&
+    Number.isFinite(p.x) &&
+    typeof p.y === 'number' &&
+    Number.isFinite(p.y)
+  );
+}
+
 function euclideanDistance(a, b) {
-  const dx = (a.x ?? 0) - (b.x ?? 0);
-  const dy = (a.y ?? 0) - (b.y ?? 0);
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
   return Math.hypot(dx, dy);
 }
 
@@ -31,7 +41,14 @@ export function computeEyeEar(points, indices) {
   const p5 = points[indices[4]];
   const p6 = points[indices[5]];
 
-  if (!p1 || !p2 || !p3 || !p4 || !p5 || !p6) {
+  if (
+    !isValidPoint(p1) ||
+    !isValidPoint(p2) ||
+    !isValidPoint(p3) ||
+    !isValidPoint(p4) ||
+    !isValidPoint(p5) ||
+    !isValidPoint(p6)
+  ) {
     return null;
   }
 

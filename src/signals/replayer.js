@@ -277,7 +277,7 @@ export class SignalReplayer extends EventEmitter {
       status: 1,
       statusName: 'kIdle',
       cameraActive: false,
-      metricsMode: 'replay',
+      metricsMode: this.metricsMode || 'face',
     });
   }
 }

@@ -67,6 +67,7 @@ export class SmartSpectraAdapter extends EventEmitter {
     this._running = false;
     this._stopping = false;
     this._retryCount = 0;
+    this._retryTimer = null;
     this._consecutiveStableFrames = 0;
     this._latestSdkBlink = false;
     this._latestSdkTalk = false;
@@ -148,7 +149,12 @@ export class SmartSpectraAdapter extends EventEmitter {
       // Automatically recover from transient startup camera timestamp gaps.
       if (retryable && !this._stopping && this._retryCount < 3) {
         this._retryCount += 1;
-        setTimeout(() => {
+        if (this._retryTimer) {
+          clearTimeout(this._retryTimer);
+          this._retryTimer = null;
+        }
+        this._retryTimer = setTimeout(() => {
+          this._retryTimer = null;
           if (this._stopping || !this._sdk) return;
           try {
             this._sdk.reset();
@@ -327,6 +333,10 @@ export class SmartSpectraAdapter extends EventEmitter {
   }
 
   async stop() {
+    if (this._retryTimer) {
+      clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
     if (!this._sdk) {
       this._running = false;
       return;
@@ -341,6 +351,13 @@ export class SmartSpectraAdapter extends EventEmitter {
       await sdk.stopAsync();
     } catch {
       // Ignore stop errors during teardown.
+    }
+    try {
+      if (typeof sdk.removeAllListeners === 'function') {
+        sdk.removeAllListeners();
+      }
+    } catch {
+      // Ignore listener teardown errors.
     }
     try {
       await sdk.destroy();

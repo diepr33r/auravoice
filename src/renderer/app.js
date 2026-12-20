@@ -32,6 +32,10 @@ const TILE_RING_RADIUS = 18;
 const TILE_RING_CIRCUMFERENCE = 2 * Math.PI * TILE_RING_RADIUS;
 const MINI_RING_RADIUS = 15;
 const MINI_RING_CIRCUMFERENCE = 2 * Math.PI * MINI_RING_RADIUS;
+const BLINK_CONSENT_TIMEOUT_MS = 60_000;
+const DEFAULT_ARM_BTN_LABEL = 'Caregiver: Enable Camera for Blink-to-Confirm';
+const DEFAULT_BLINK_CONSENT_HINT =
+  'Optional 2-step flow: caregiver clicks once to arm camera so the user can confirm with a 0.70s long blink.';
 
 const state = {
   screen: 'consent', // 'consent' | 'workspace'
@@ -41,6 +45,7 @@ const state = {
   recording: false,
   calibrating: false,
   blinkConsentArmed: false,
+  blinkConsentTimer: null,
   helpAlertActive: false,
   paceMode: 'comfort',
   toneOverride: 'auto',
@@ -284,6 +289,45 @@ function showConsentError(message) {
   }
   el.consentError.textContent = message;
   el.consentError.classList.remove('hidden');
+}
+
+function clearBlinkConsentTimer() {
+  if (state.blinkConsentTimer) {
+    clearTimeout(state.blinkConsentTimer);
+    state.blinkConsentTimer = null;
+  }
+}
+
+function resetArmBlinkConsentUi(hintText = DEFAULT_BLINK_CONSENT_HINT) {
+  clearBlinkConsentTimer();
+  state.blinkConsentArmed = false;
+  if (el.armBlinkConsentBtn) {
+    el.armBlinkConsentBtn.textContent = DEFAULT_ARM_BTN_LABEL;
+    el.armBlinkConsentBtn.classList.remove('btn-danger');
+    el.armBlinkConsentBtn.classList.add('btn-outline');
+  }
+  if (el.blinkConsentHint && hintText !== null) {
+    el.blinkConsentHint.textContent = hintText;
+  }
+}
+
+async function disarmBlinkConsent(reasonMsg = 'Caregiver Arm canceled — camera turned off.') {
+  resetArmBlinkConsentUi();
+  await window.auraVoice.stopSession();
+  if (reasonMsg) {
+    el.blinkConsentHint.textContent = reasonMsg;
+    showToast(reasonMsg, 3500);
+  }
+}
+
+function getMockSelectDurationMs() {
+  const baseMs = state.effectiveSelectMs || state.settings?.detector?.minSelectMs || 700;
+  return Math.max(850, Math.round(baseMs + 150));
+}
+
+function getMockPauseDurationMs() {
+  const pauseMs = state.settings?.detector?.pauseHoldMs || 3000;
+  return Math.round(pauseMs + 250);
 }
 
 function rebuildBoardsList() {
@@ -1297,21 +1341,22 @@ async function activateTile(tile, trigger = 'long_blink', toneMeta = { tone: 'ca
   if (tile.action === 'undo') {
     if (state.settings?.soundCuesEnabled) playSelectChime();
     speech.stop();
-    if (state.activeBoardId !== 'essentials') {
+    const undoBoardId = state.activeBoardId;
+    const res = await window.auraVoice.recordEvent({
+      type: 'undo',
+      boardId: undoBoardId,
+      trigger,
+      mode: state.mode,
+    });
+    if (res?.storageStats) updateStorageStats(res.storageStats);
+    if (res?.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
+    if (undoBoardId !== 'essentials') {
       await switchBoard('essentials', 'undo_back');
       showToast('Returned to Essentials board (Undo logged)');
     } else {
       el.listenerText.textContent = 'Last selection undone';
       showToast('Undo logged — Comfort Pace updated');
     }
-    const res = await window.auraVoice.recordEvent({
-      type: 'undo',
-      boardId: state.activeBoardId,
-      trigger,
-      mode: state.mode,
-    });
-    if (res?.storageStats) updateStorageStats(res.storageStats);
-    if (res?.comfortPace) applyComfortPaceSnapshot(res.comfortPace);
     return;
   }
 
@@ -1361,7 +1406,7 @@ function enterWorkspace(mode) {
   state.mode = mode;
   state.paused = false;
   state.calibrating = false;
-  state.blinkConsentArmed = false;
+  resetArmBlinkConsentUi();
   state.tooDarkSinceMs = null;
   state.lowLightDismissed = false;
   state.scanIndex = 0;
@@ -1405,7 +1450,7 @@ async function returnToConsentScreen() {
   state.paused = false;
   state.recording = false;
   state.calibrating = false;
-  state.blinkConsentArmed = false;
+  resetArmBlinkConsentUi();
 
   el.appWorkspace.classList.add('hidden');
   el.calibrationModal.classList.add('hidden');
@@ -1418,6 +1463,9 @@ async function returnToConsentScreen() {
 
 async function startSessionFlow(mode) {
   showConsentError('');
+  if (state.blinkConsentArmed) {
+    resetArmBlinkConsentUi();
+  }
   const options = {
     mode,
     metricsMode: el.consentMetricsMode.value,
@@ -1567,6 +1615,8 @@ window.auraVoice.onCalibrationUpdate((update) => {
 
 window.auraVoice.onDetectorEvent((ev) => {
   if (state.screen === 'consent' && state.blinkConsentArmed && ev.type === 'select') {
+    if (ev.storageStats) updateStorageStats(ev.storageStats);
+    resetArmBlinkConsentUi();
     if (state.settings?.soundCuesEnabled) playSelectChime();
     enterWorkspace('live');
     showToast('Consent confirmed via long blink');
@@ -1574,8 +1624,8 @@ window.auraVoice.onDetectorEvent((ev) => {
   }
 
   if (state.screen !== 'workspace' || state.calibrating) return;
-  if (hasAnyModalOpen()) return;
 
+  // Always process pause_toggle BEFORE modal guard so Renderer state.paused stays 100% synced with Main.
   if (ev.type === 'pause_toggle') {
     state.paused = Boolean(ev.paused);
     if (state.activeTestRunner) {
@@ -1590,6 +1640,8 @@ window.auraVoice.onDetectorEvent((ev) => {
     );
     return;
   }
+
+  if (hasAnyModalOpen()) return;
 
   if (ev.type === 'select' && !state.paused) {
     const tone = ev.toneInfo?.tone || 'calm';
@@ -1674,21 +1726,37 @@ el.agreeReplayBtn.addEventListener('click', () => void startSessionFlow('replay'
 
 el.armBlinkConsentBtn.addEventListener('click', async () => {
   showConsentError('');
+  if (state.blinkConsentArmed) {
+    await disarmBlinkConsent('Caregiver Arm canceled — camera turned off.');
+    return;
+  }
+
   const selectedMetricsMode = el.consentMetricsMode.value === 'all' ? 'all' : 'face';
   const res = await window.auraVoice.startSession({
     mode: 'live',
     metricsMode: selectedMetricsMode,
+    armedConsent: true,
   });
   if (!res?.ok) {
     showConsentError(res?.error || 'Could not arm camera.');
     return;
   }
+  if (res.storageStats) updateStorageStats(res.storageStats);
   if (state.settings) state.settings.metricsMode = selectedMetricsMode;
   state.latestTelemetry.metricsMode = selectedMetricsMode;
   el.setMetricsModeSelect.value = selectedMetricsMode;
   state.blinkConsentArmed = true;
+  el.armBlinkConsentBtn.textContent = 'Cancel / Disarm Camera';
+  el.armBlinkConsentBtn.classList.remove('btn-outline');
+  el.armBlinkConsentBtn.classList.add('btn-danger');
   el.blinkConsentHint.textContent =
-    `Camera armed — user can hold eyes closed for ${formatBaseSelectSec()} and reopen to confirm consent and enter AuraVoice.`;
+    `Camera armed — user can hold eyes closed for ${formatBaseSelectSec()} and reopen to confirm. Auto-off in 60s (or press Esc / Cancel).`;
+  clearBlinkConsentTimer();
+  state.blinkConsentTimer = setTimeout(() => {
+    if (state.screen === 'consent' && state.blinkConsentArmed) {
+      void disarmBlinkConsent('Caregiver Arm timed out after 60s — camera turned off.');
+    }
+  }, BLINK_CONSENT_TIMEOUT_MS);
 });
 
 el.paceModeBtn.addEventListener('click', async () => {
@@ -2012,8 +2080,8 @@ el.mockHoldBtn.addEventListener('pointerdown', () => void window.auraVoice.mockS
 el.mockHoldBtn.addEventListener('pointerup', () => void window.auraVoice.mockSetEyeClosed(false));
 el.mockHoldBtn.addEventListener('pointerleave', () => void window.auraVoice.mockSetEyeClosed(false));
 el.mockShortBtn.addEventListener('click', () => void window.auraVoice.mockTriggerClosure(180));
-el.mockLongBtn.addEventListener('click', () => void window.auraVoice.mockTriggerClosure(800));
-el.mockPauseBtn.addEventListener('click', () => void window.auraVoice.mockTriggerClosure(3150));
+el.mockLongBtn.addEventListener('click', () => void window.auraVoice.mockTriggerClosure(getMockSelectDurationMs()));
+el.mockPauseBtn.addEventListener('click', () => void window.auraVoice.mockTriggerClosure(getMockPauseDurationMs()));
 
 document.querySelectorAll('.sim-fatigue').forEach((btn) => {
   btn.addEventListener('click', async () => {
@@ -2049,6 +2117,10 @@ window.addEventListener('keydown', (e) => {
   if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
 
   if (e.key === 'Escape') {
+    if (state.screen === 'consent' && state.blinkConsentArmed) {
+      void disarmBlinkConsent('Caregiver Arm canceled — camera turned off.');
+      return;
+    }
     if (!el.settingsModal.classList.contains('hidden')) closeSettingsModal();
     if (!el.testModeModal.classList.contains('hidden')) closeTestModeModal();
     if (!el.guideModal.classList.contains('hidden')) closeGuideModal();
@@ -2071,7 +2143,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (e.code === 'Space' || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p')) {
+  if ((e.code === 'Space' && !hasAnyModalOpen()) || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p')) {
     e.preventDefault();
     void togglePauseManual();
     return;
@@ -2128,9 +2200,9 @@ window.addEventListener('keydown', (e) => {
     } else if (k === 'n') {
       void window.auraVoice.mockTriggerClosure(180);
     } else if (k === 'l') {
-      void window.auraVoice.mockTriggerClosure(800);
+      void window.auraVoice.mockTriggerClosure(getMockSelectDurationMs());
     } else if (k === 'p') {
-      void window.auraVoice.mockTriggerClosure(3150);
+      void window.auraVoice.mockTriggerClosure(getMockPauseDurationMs());
     }
   }
 });
@@ -2167,10 +2239,18 @@ async function bootstrap() {
   applyAccessibilityTheme();
 
   el.sdkVersionBadge.textContent = `SmartSpectra SDK v${info.sdkVersion} · Telemetry off`;
-  if (info.hasApiKey) {
-    el.apiKeyStatusBadge.textContent = `API key ready · ${info.cameras.length} camera(s)`;
+  const cameraCount = Array.isArray(info.cameras) ? info.cameras.length : 0;
+  el.apiKeyStatusBadge.classList.remove('ok', 'warn');
+  if (info.hasApiKey && cameraCount > 0) {
+    el.apiKeyStatusBadge.textContent = `API key ready · ${cameraCount} camera(s)`;
     el.apiKeyStatusBadge.classList.add('ok');
     el.agreeLiveBtn.disabled = false;
+    el.armBlinkConsentBtn.disabled = false;
+  } else if (info.hasApiKey && cameraCount === 0) {
+    el.apiKeyStatusBadge.textContent = 'API key ready · 0 cameras detected — use Mock or Replay';
+    el.apiKeyStatusBadge.classList.add('warn');
+    el.agreeLiveBtn.disabled = true;
+    el.armBlinkConsentBtn.disabled = true;
   } else {
     el.apiKeyStatusBadge.textContent = 'No API key in .env — Mock/Replay ready';
     el.apiKeyStatusBadge.classList.add('warn');

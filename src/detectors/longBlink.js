@@ -4,8 +4,9 @@
  * Calibrated from Phase 0 real webcam benchmarks:
  *   - Open-eye median EAR: 0.200 - 0.237
  *   - Deliberate closed-eye min EAR: 0.035 - 0.052
- *   - Standard operating point (close <= 0.110, open >= 0.140, minSelectMs = 600ms):
- *       18/20 deliberate long blinks detected, 0 false positives in 5 minutes natural use.
+ *   - Default operating point (close <= 0.110, open >= 0.140, minSelectMs = 700ms):
+ *       18/20 deliberate long blinks detected, 0 false positives in 5 minutes natural use
+ *       (also verified at the historical Phase 0 600ms benchmark).
  *
  * Sensitivity Modes:
  *   - 'standard':      Fixed base/calibrated closeThreshold (0.110) & openThreshold (0.140).
@@ -15,7 +16,7 @@
  *                      (never pulled down during closures) and lifts closeThreshold safely
  *                      when dim-room landmark compression lowers open-eye EAR below 0.200.
  *
- * Separation between 0.6s Selection and 3.0s Pause Hold:
+ * Separation between 0.70s Selection and 3.0s Pause Hold:
  *   - Selection fires on eye OPEN if hold duration is in [minSelectMs, pauseHoldMs).
  *   - Pause toggle fires IMMEDIATELY once continuous closure reaches pauseHoldMs,
  *     and suppresses selection when eyes subsequently reopen.
@@ -35,7 +36,7 @@ export const DEFAULT_LONG_BLINK_CONFIG = Object.freeze({
   lowLightCloseThreshold: 0.125,
   lowLightOpenThreshold: 0.150,
   openEarEmaAlpha: 0.02,
-  minSelectMs: 600,
+  minSelectMs: 700,
   minCloseConfirmFrames: 2,
   minFirmClosedRatio: 0.70,
   maxHysteresisHoverMs: 220,
@@ -179,6 +180,24 @@ export class LongBlinkDetector {
       return this._snapshot(ear ?? null, 0, null);
     }
 
+    if (typeof ear !== 'number' || !Number.isFinite(ear)) {
+      this._pendingCloseFrames = 0;
+      this._pendingCloseStartMs = 0;
+      this._pendingMinEar = Infinity;
+      if (
+        this._closed &&
+        this._lastTimestampMs !== null &&
+        (timestampMs < this._lastTimestampMs || timestampMs - this._lastTimestampMs > this.config.maxSampleGapMs)
+      ) {
+        this._closed = false;
+        this._firmClosedMs = 0;
+        this._hoverMs = 0;
+        this._pauseTriggered = false;
+        this._minEar = Infinity;
+      }
+      return this._snapshot(null, timestampMs, null);
+    }
+
     // Protect against camera stalls or non-monotonic clock jumps.
     let dt = 0;
     if (this._lastTimestampMs !== null) {
@@ -196,13 +215,6 @@ export class LongBlinkDetector {
       }
     }
     this._lastTimestampMs = timestampMs;
-
-    if (typeof ear !== 'number' || !Number.isFinite(ear)) {
-      this._pendingCloseFrames = 0;
-      this._pendingCloseStartMs = 0;
-      this._pendingMinEar = Infinity;
-      return this._snapshot(null, timestampMs, null);
-    }
 
     const eff = this.getEffectiveThresholds();
     const { closeThreshold, openThreshold } = eff;

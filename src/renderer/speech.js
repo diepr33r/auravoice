@@ -172,6 +172,9 @@ export class SpeechController {
 
   speak(text, { voiceName = null, tone = 'calm', volume = 1.0 } = {}) {
     if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (this.voices.length === 0) {
+      this.refreshVoices();
+    }
     const profile = TONE_PROFILES[tone] || TONE_PROFILES.calm;
     const spokenText = formatTextForTone(text, profile.id);
     window.speechSynthesis.cancel();

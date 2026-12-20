@@ -65,13 +65,13 @@ test('computeEyeOpenness computes accurate EAR and handles invalid inputs', () =
   assert.equal(shortArr.ear, null);
 });
 
-test('LongBlinkDetector triggers select on deliberate >= 600ms blink and ignores natural short blinks', () => {
+test('LongBlinkDetector triggers select on deliberate >= 700ms default blink and ignores natural short blinks', () => {
   const det = new LongBlinkDetector();
   const { events } = feedSequence(det, [
     { ear: 0.24, durationMs: 300 },
     { ear: 0.05, durationMs: 180 }, // natural blink -> short_blink
     { ear: 0.24, durationMs: 600 },
-    { ear: 0.05, durationMs: 420 }, // slower blink still < 600ms -> short_blink
+    { ear: 0.05, durationMs: 420 }, // slower blink still < 700ms -> short_blink
     { ear: 0.24, durationMs: 600 },
     { ear: 0.045, durationMs: 750 }, // deliberate long blink -> select
     { ear: 0.24, durationMs: 400 },
@@ -81,7 +81,7 @@ test('LongBlinkDetector triggers select on deliberate >= 600ms blink and ignores
   const shorts = events.filter((e) => e.type === 'short_blink');
   assert.equal(selects.length, 1);
   assert.equal(shorts.length, 2);
-  assert.ok(selects[0].durationMs >= 600);
+  assert.ok(selects[0].durationMs >= 700);
   assert.ok(selects[0].minEar <= 0.05);
 });
 
@@ -252,24 +252,32 @@ test('Regression on real Phase 0 recordings (if present locally): >= 18/20 TP an
     ? await loadRecordingFrames(path.join(recDir, largestNatural))
     : fpFrames;
 
-  for (const mode of [
-    EAR_SENSITIVITY_MODES.STANDARD,
-    EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE,
-    EAR_SENSITIVITY_MODES.LOW_LIGHT,
-  ]) {
-    const dTp = new LongBlinkDetector({ sensitivityMode: mode });
-    let tp = 0;
-    for (const f of tpFrames) {
-      if (dTp.update(f.ear, f.timestampMs).event?.type === 'select') tp += 1;
-    }
-    assert.ok(tp >= 18, `[${mode}] Expected >= 18/20 TP on Phase 0 long-blink-20, got ${tp}`);
+  for (const minSelectMs of [600, 700]) {
+    for (const mode of [
+      EAR_SENSITIVITY_MODES.STANDARD,
+      EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE,
+      EAR_SENSITIVITY_MODES.LOW_LIGHT,
+    ]) {
+      const dTp = new LongBlinkDetector({ minSelectMs, sensitivityMode: mode });
+      let tp = 0;
+      for (const f of tpFrames) {
+        if (dTp.update(f.ear, f.timestampMs).event?.type === 'select') tp += 1;
+      }
+      assert.ok(
+        tp >= 18,
+        `[${mode} @ ${minSelectMs}ms] Expected >= 18/20 TP on Phase 0 long-blink-20, got ${tp}`
+      );
 
-    const dFp = new LongBlinkDetector({ sensitivityMode: mode });
-    let fp = 0;
-    for (const f of fullNaturalFrames) {
-      if (dFp.update(f.ear, f.timestampMs).event?.type === 'select') fp += 1;
+      const dFp = new LongBlinkDetector({ minSelectMs, sensitivityMode: mode });
+      let fp = 0;
+      for (const f of fullNaturalFrames) {
+        if (dFp.update(f.ear, f.timestampMs).event?.type === 'select') fp += 1;
+      }
+      assert.ok(
+        fp <= 1,
+        `[${mode} @ ${minSelectMs}ms] Expected <= 1 FP on full 5m natural recording, got ${fp}`
+      );
     }
-    assert.ok(fp <= 1, `[${mode}] Expected <= 1 FP on full 5m natural recording, got ${fp}`);
   }
 });
 
@@ -412,4 +420,64 @@ test('LocalStore RAM-cached getStats() and getRecentPhrases() stay exact across 
   } finally {
     if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('computeEyeOpenness rejects landmarks with undefined or NaN coordinates', () => {
+  const ptsUndef = makeSyntheticLandmarks(5);
+  ptsUndef[LEFT_EYE_INDICES[1]] = { x: undefined, y: undefined };
+  const undefRes = computeEyeOpenness(ptsUndef);
+  assert.equal(undefRes.valid, false);
+  assert.equal(undefRes.ear, null);
+  assert.equal(undefRes.leftEar, null);
+
+  const ptsNaN = makeSyntheticLandmarks(5);
+  ptsNaN[RIGHT_EYE_INDICES[3]] = { x: NaN, y: 100 };
+  const nanRes = computeEyeOpenness(ptsNaN);
+  assert.equal(nanRes.valid, false);
+  assert.equal(nanRes.ear, null);
+  assert.equal(nanRes.rightEar, null);
+});
+
+test('LongBlinkDetector tolerates interleaved null EAR packets during deliberate hold without losing firmClosedMs', () => {
+  const det = new LongBlinkDetector({ minSelectMs: 700 });
+  let t = 1000;
+  det.update(0.24, t);
+  t += 33;
+  det.update(0.05, t);
+  t += 33;
+  det.update(0.05, t);
+  t += 33;
+
+  for (let i = 0; i < 25; i += 1) {
+    det.update(i % 2 === 0 ? null : 0.05, t);
+    t += 33;
+  }
+
+  const reopen = det.update(0.24, t);
+  assert.equal(reopen.event?.type, 'select');
+  assert.ok(reopen.event.durationMs >= 700);
+  assert.ok(reopen.event.firmClosedMs >= 700 * det.config.minFirmClosedRatio);
+});
+
+test('LongBlinkDetector resets cleanly when sustained null EAR packets exceed maxSampleGapMs', () => {
+  const det = new LongBlinkDetector({ minSelectMs: 700, maxSampleGapMs: 500 });
+  let t = 1000;
+  det.update(0.24, t);
+  t += 33;
+  det.update(0.05, t);
+  t += 33;
+  det.update(0.05, t);
+  t += 33;
+
+  let snap = null;
+  for (let i = 0; i < 30; i += 1) {
+    snap = det.update(null, t);
+    t += 100;
+  }
+  assert.equal(snap.closed, false);
+  assert.equal(snap.stage, 'idle');
+
+  const reopen = det.update(0.24, t);
+  assert.equal(reopen.event, null);
+  assert.equal(reopen.closed, false);
 });

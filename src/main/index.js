@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import { LongBlinkDetector } from '../detectors/longBlink.js';
 import { ReadinessTracker } from '../detectors/readinessTracker.js';
@@ -34,6 +34,7 @@ const boardsData = JSON.parse(
 
 const HARD_LOSS_CODES = new Set(['kNoFaceFound', 'kMultipleFacesFound', 'kChestNotVisible']);
 const HARD_LOSS_RESET_MS = 250;
+const EAR_STALL_RESET_MS = 600;
 const VALIDATION_IPC_MIN_INTERVAL_MS = 500;
 
 let mainWindow = null;
@@ -42,6 +43,7 @@ let activeMode = 'off'; // 'off' | 'live' | 'mock' | 'replay'
 let activeMetricsMode = 'face';
 let activeCameraId = null;
 let isPaused = false;
+let blinkConsentArmed = false;
 let lastFramePushMs = 0;
 let lastPaceEvalMs = 0;
 let lastCalibrationPushMs = 0;
@@ -51,6 +53,14 @@ let lastValidationSentMs = 0;
 let hardLossSinceMs = null;
 let hardLossResetSent = false;
 let hardLossTimer = null;
+let earStallTimer = null;
+
+function clearEarStallTimer() {
+  if (earStallTimer) {
+    clearTimeout(earStallTimer);
+    earStallTimer = null;
+  }
+}
 
 let currentSettings = store.loadSettings();
 const detector = new LongBlinkDetector({
@@ -120,6 +130,7 @@ function resetSignalPipeline(metricsMode = 'face') {
     clearTimeout(hardLossTimer);
     hardLossTimer = null;
   }
+  clearEarStallTimer();
   detector.reset();
   readinessTracker.setMetricsMode(metricsMode);
   readinessTracker.reset();
@@ -150,6 +161,8 @@ async function stopActiveSource() {
   }
   activeMode = 'off';
   isPaused = false;
+  blinkConsentArmed = false;
+  clearEarStallTimer();
   resetSignalPipeline(currentSettings.metricsMode || 'face');
 
   sendToRenderer('auravoice:session-status', {
@@ -180,10 +193,11 @@ function evaluateComfortPaceNow(nowMs = Date.now()) {
   return { readiness, stats, brMetrics, pace: latestComfortOutput };
 }
 
-function wireSignalSource(source, mode, metricsMode = 'face') {
+function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = false } = {}) {
   activeSource = source;
   activeMode = mode;
   isPaused = false;
+  blinkConsentArmed = Boolean(armedConsent);
   resetSignalPipeline(metricsMode);
 
   source.on('status', (statusPayload) => {
@@ -199,13 +213,7 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
     });
   });
 
-  const triggerHardLossReset = (tsMs) => {
-    if (hardLossResetSent || activeSource !== source) return;
-    hardLossResetSent = true;
-    if (hardLossTimer) {
-      clearTimeout(hardLossTimer);
-      hardLossTimer = null;
-    }
+  const emitIdleSignalState = (tsMs) => {
     detector.reset();
     prevEyeClosed = false;
     expressionTone.clearEyeCloseAnchor();
@@ -237,6 +245,23 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
       pauseProgress: 0,
       replayProgress: null,
     });
+  };
+
+  const triggerHardLossReset = (tsMs) => {
+    if (hardLossResetSent || activeSource !== source) return;
+    hardLossResetSent = true;
+    if (hardLossTimer) {
+      clearTimeout(hardLossTimer);
+      hardLossTimer = null;
+    }
+    clearEarStallTimer();
+    emitIdleSignalState(tsMs);
+  };
+
+  const triggerEarStallReset = () => {
+    earStallTimer = null;
+    if (activeSource !== source) return;
+    emitIdleSignalState(Date.now());
   };
 
   source.on('validation', (validationPayload) => {
@@ -297,11 +322,25 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
   });
 
   source.on('replay_ended', (info) => {
+    clearEarStallTimer();
+    if (hardLossTimer) {
+      clearTimeout(hardLossTimer);
+      hardLossTimer = null;
+    }
+    source.removeAllListeners();
+    if (activeSource === source) {
+      activeSource = null;
+    }
+    activeMode = 'off';
+    activeMetricsMode = 'face';
+    isPaused = false;
+    blinkConsentArmed = false;
     sendToRenderer('auravoice:session-status', {
       mode: 'off',
       cameraActive: false,
       paused: false,
       recording: false,
+      metricsMode: 'face',
       replayEnded: info,
     });
   });
@@ -324,6 +363,15 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
 
     // 2. Run LongBlinkDetector & mark pre-closure expression anchor on open -> closed edge.
     const det = detector.update(frame.ear, tsMs);
+    const hasFiniteEar = typeof frame.ear === 'number' && Number.isFinite(frame.ear);
+    if (hasFiniteEar) {
+      clearEarStallTimer();
+      if (det.closed) {
+        earStallTimer = setTimeout(triggerEarStallReset, EAR_STALL_RESET_MS);
+      }
+    } else if (!det.closed) {
+      clearEarStallTimer();
+    }
     if (det.closed && !prevEyeClosed) {
       expressionTone.markEyeCloseStart(tsMs);
     }
@@ -372,8 +420,29 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
         });
       }
     } else if (det.event) {
-      // 4. Normal Workspace Event Handling
-      if (det.event.type === 'short_blink') {
+      // 4. Handle Caregiver Blink-to-Confirm consent state before workspace events.
+      if (blinkConsentArmed) {
+        if (det.event.type === 'select') {
+          blinkConsentArmed = false;
+          isPaused = false;
+          expressionTone.clearEyeCloseAnchor();
+          store.appendEvent({
+            type: 'consent_accepted_session_start',
+            mode,
+            metricsMode: activeMetricsMode,
+            trigger: 'caregiver_blink_confirm',
+          });
+          sendToRenderer('auravoice:detector-event', {
+            ...det.event,
+            consentConfirmed: true,
+            storageStats: store.getStats(),
+          });
+        } else {
+          // Ignore short_blink and pause_toggle while armed on Consent screen
+          // so user can never accidentally lock isPaused = true before confirming.
+          expressionTone.clearEyeCloseAnchor();
+        }
+      } else if (det.event.type === 'short_blink') {
         blinkStats.recordNaturalBlink(det.event.durationMs, tsMs);
         expressionTone.clearEyeCloseAnchor();
         sendToRenderer('auravoice:detector-event', det.event);
@@ -388,6 +457,11 @@ function wireSignalSource(source, mode, metricsMode = 'face') {
         sendToRenderer('auravoice:detector-event', {
           ...det.event,
           paused: isPaused,
+        });
+        sendToRenderer('auravoice:session-status', {
+          mode,
+          paused: isPaused,
+          recording: recorder.isRecording,
         });
       } else if (det.event.type === 'select') {
         if (!isPaused) {
@@ -479,43 +553,74 @@ function registerIpcHandlers() {
 
   ipcMain.handle('auravoice:start-session', async (_event, options = {}) => {
     const mode = options.mode || 'mock';
+    const armedConsent = Boolean(options.armedConsent) && mode === 'live';
     await stopActiveSource();
 
     const requestedMetricsMode = options.metricsMode === 'all' ? 'all' : 'face';
-    currentSettings = store.saveSettings({ metricsMode: requestedMetricsMode });
-
-    store.appendEvent({
-      type: 'consent_accepted_session_start',
-      mode,
-      metricsMode: requestedMetricsMode,
-    });
 
     if (mode === 'live') {
       const apiKey = getApiKey();
       if (!apiKey) {
         return { ok: false, error: 'Missing valid SMARTSPECTRA_API_KEY in .env.' };
       }
+      const cameras = SmartSpectraAdapter.listCameras();
+      if (!Array.isArray(cameras) || cameras.length === 0) {
+        return {
+          ok: false,
+          error: 'No webcam detected on this device. Please use Mock Mode or Replay Session.',
+        };
+      }
+      currentSettings = store.saveSettings({ metricsMode: requestedMetricsMode });
+      store.appendEvent({
+        type: armedConsent ? 'caregiver_armed_consent' : 'consent_accepted_session_start',
+        mode,
+        metricsMode: requestedMetricsMode,
+      });
       activeCameraId = options.cameraId || null;
       const adapter = new SmartSpectraAdapter({
         apiKey,
         metricsMode: requestedMetricsMode,
         cameraId: activeCameraId,
       });
-      wireSignalSource(adapter, 'live', requestedMetricsMode);
+      wireSignalSource(adapter, 'live', requestedMetricsMode, { armedConsent });
       try {
         adapter.start();
       } catch (err) {
         await stopActiveSource();
         return { ok: false, error: err.message };
       }
-      return { ok: true, mode: 'live', metricsMode: requestedMetricsMode };
+      return {
+        ok: true,
+        mode: 'live',
+        metricsMode: requestedMetricsMode,
+        armedConsent,
+        storageStats: store.getStats(),
+      };
     }
 
     if (mode === 'replay') {
-      if (!options.replayPath || !fs.existsSync(options.replayPath)) {
-        return { ok: false, error: 'Selected recording file does not exist.' };
+      if (
+        typeof options.replayPath !== 'string' ||
+        !options.replayPath.toLowerCase().endsWith('.jsonl')
+      ) {
+        return { ok: false, error: 'Invalid recording file path.' };
       }
-      const replayer = new SignalReplayer(options.replayPath, {
+      const resolvedTarget = path.resolve(options.replayPath);
+      const allowedRecordings = getAvailableRecordings();
+      const isAllowed = allowedRecordings.some((r) => path.resolve(r.path) === resolvedTarget);
+      if (!isAllowed || !fs.existsSync(resolvedTarget)) {
+        return {
+          ok: false,
+          error: 'Selected recording file is not in an allowed recordings directory.',
+        };
+      }
+      currentSettings = store.saveSettings({ metricsMode: requestedMetricsMode });
+      store.appendEvent({
+        type: 'consent_accepted_session_start',
+        mode,
+        metricsMode: requestedMetricsMode,
+      });
+      const replayer = new SignalReplayer(resolvedTarget, {
         speed: options.speed || 1.0,
         loop: Boolean(options.loop),
       });
@@ -534,11 +639,17 @@ function registerIpcHandlers() {
         ok: true,
         mode: 'replay',
         metricsMode: activeMetricsMode,
-        fileName: path.basename(options.replayPath),
+        fileName: path.basename(resolvedTarget),
       };
     }
 
     // Default: Mock Mode (zero camera / zero API key required).
+    currentSettings = store.saveSettings({ metricsMode: requestedMetricsMode });
+    store.appendEvent({
+      type: 'consent_accepted_session_start',
+      mode: 'mock',
+      metricsMode: requestedMetricsMode,
+    });
     const mock = new MockSignalSource({ includeVitals: requestedMetricsMode === 'all' });
     wireSignalSource(mock, 'mock', mock.metricsMode);
     mock.start();
@@ -874,9 +985,23 @@ function createWindow() {
     }
   });
 
-  mainWindow.loadFile(path.join(PROJECT_ROOT, 'src', 'renderer', 'index.html'));
+  const indexHtmlPath = path.join(PROJECT_ROOT, 'src', 'renderer', 'index.html');
+  const allowedAppUrl = pathToFileURL(indexHtmlPath).href;
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const cleanTarget = String(targetUrl || '').split('#')[0].split('?')[0];
+    if (cleanTarget !== allowedAppUrl) {
+      event.preventDefault();
+    }
+  });
+
+  mainWindow.loadFile(indexHtmlPath);
   mainWindow.on('closed', () => {
     mainWindow = null;
+    if (activeSource) {
+      void stopActiveSource();
+    }
   });
 }
 

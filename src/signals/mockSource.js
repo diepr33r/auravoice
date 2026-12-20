@@ -15,7 +15,7 @@ const EXPRESSION_PRESETS = Object.freeze({
 /**
  * Synthetic 30 Hz signal source for Mock Mode (no webcam or API key required).
  * Supports interactive simulation of:
- *   - Eye closure hold (0.6s select, 3.0s pause) and natural blinks
+ *   - Eye closure hold (0.70s select, 3.0s pause) and natural blinks
  *   - Eye fatigue levels (fresh / mild / high) to verify Comfort Pace live
  *   - Facial expressions (neutral / happy / surprise) to verify F4 expressive tones
  *   - Optional synthetic Full Vitals stream (breathing wave, pulse, HRV)
