@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './packagedEnv.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -22,9 +22,11 @@ const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 
 const START_IN_MOCK_ARG = process.argv.includes('--mock');
-const DATA_DIR = app.isPackaged
-  ? path.join(app.getPath('userData'), 'data')
-  : path.join(PROJECT_ROOT, 'data');
+const DATA_DIR = process.env.AURAVOICE_DATA_DIR?.trim()
+  ? path.resolve(process.env.AURAVOICE_DATA_DIR.trim())
+  : app.isPackaged
+    ? path.join(app.getPath('userData'), 'data')
+    : path.join(PROJECT_ROOT, 'data');
 
 const store = new LocalStore(DATA_DIR);
 const recorder = new SignalRecorder(store.recordingsDir);
@@ -117,10 +119,14 @@ function sendToRenderer(channel, payload) {
 }
 
 function getAvailableRecordings() {
-  return listRecordings([
-    path.join(PROJECT_ROOT, 'spike', 'recordings'),
-    store.recordingsDir,
-  ]);
+  try {
+    const dirs = app.isPackaged
+      ? [store.recordingsDir]
+      : [path.join(PROJECT_ROOT, 'spike', 'recordings'), store.recordingsDir];
+    return listRecordings(dirs);
+  } catch {
+    return [];
+  }
 }
 
 function resetSignalPipeline(metricsMode = 'face') {

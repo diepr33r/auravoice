@@ -8,6 +8,7 @@
   "scripts": {
     "start": "electron src/main/index.js",
     "start:mock": "electron src/main/index.js --mock",
+    "build:win": "electron-builder --win dir",
     "analyze:experiment": "node scripts/analyze-experiment.mjs",
     "spike:signals": "node spike/log-signals.mjs",
     "spike:ear": "node spike/analyze-ear.mjs",
@@ -23,11 +24,49 @@
     "electron"
   ],
   "license": "MIT",
+  "build": {
+    "appId": "com.auravoice.desktop",
+    "productName": "AuraVoice",
+    "directories": {
+      "output": "dist"
+    },
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/koffi/**",
+      "node_modules/@smartspectra/**"
+    ],
+    "files": [
+      "src/**/*",
+      "package.json",
+      "node_modules/**/*",
+      "!node_modules/@smartspectra/node-sdk-darwin-*/**",
+      "!node_modules/@smartspectra/node-sdk-linux-*/**",
+      "!data/**",
+      "!spike/**",
+      "!docs/**",
+      "!tests/**",
+      "!scripts/**",
+      "!graphify-out/**",
+      "!.env*",
+      "!PROMPT_*.md"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  },
   "dependencies": {
     "@smartspectra/node-sdk": "^3.5.0",
     "dotenv": "^18.0.10"
   },
   "devDependencies": {
-    "electron": "^45.7.0"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
   }
 }
