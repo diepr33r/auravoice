@@ -90,7 +90,7 @@ Usage:
 
 Options:
   --label <name>         Session label for JSONL filename (e.g. baseline, long-blink, expressions)
-  --metrics <preset>     Metric bundle: all (default), face-cardio (no chest check), or face
+  --metrics <preset>     Metric bundle: all (default), face-cardio, or face (no chest check)
   --duration <seconds>   Automatically stop after N seconds (optional)
   --camera-index <n>     Select camera by 0-based index from availableCameras()
   --camera-id <id>       Select camera by exact opaque ID
