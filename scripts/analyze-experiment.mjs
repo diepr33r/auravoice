@@ -26,6 +26,7 @@ function parseArgs(argv) {
     replayAblation: null,
     baselinePath: null,
     baseSelectMs: DEFAULT_LONG_BLINK_CONFIG.minSelectMs,
+    includePartial: false,
     outSvg: path.resolve('docs', 'charts', 'ab-results.svg'),
     outMd: null,
     help: false,
@@ -48,6 +49,8 @@ function parseArgs(argv) {
       if (Number.isFinite(parsed) && parsed >= 400 && parsed <= 1200) {
         opts.baseSelectMs = Math.round(parsed);
       }
+    } else if (arg === '--include-partial') {
+      opts.includePartial = true;
     } else if (!arg.startsWith('-')) {
       opts.inputs.push(path.resolve(arg));
     }
@@ -72,6 +75,7 @@ Options:
   --baseline <settings.json>      Optional baseline JSON (default: auto-loads data/settings.json
                                   if present, otherwise falls back to Phase 0 defaults)
   --base-select-ms <ms>           Base minSelectMs for replay ablation (default: ${DEFAULT_LONG_BLINK_CONFIG.minSelectMs})
+  --include-partial               Include incomplete Test Mode sessions (completed: false) from JSONL
   --out-svg <path>                Output SVG chart path (default: docs/charts/ab-results.svg)
   --out-md <path>                 Optional Markdown report output path
   -h, --help                      Show this help
@@ -187,17 +191,25 @@ function normalizeTrial(raw) {
   };
 }
 
-export function loadTrialsFromFile(filePath) {
+export function loadTrialsFromFile(filePath, options = {}) {
+  const { includePartial = false } = options;
   const ext = path.extname(filePath).toLowerCase();
   const content = fs.readFileSync(filePath, 'utf8');
 
   if (ext === '.jsonl') {
     const trials = [];
+    let skippedPartialSessions = 0;
+    let skippedPartialTrials = 0;
     for (const line of content.split(/\r?\n/)) {
       if (!line.trim()) continue;
       try {
         const obj = JSON.parse(line);
         if (Array.isArray(obj.trials)) {
+          if (!includePartial && obj.completed === false) {
+            skippedPartialSessions += 1;
+            skippedPartialTrials += obj.trials.length;
+            continue;
+          }
           for (const t of obj.trials) {
             trials.push(
               normalizeTrial({
@@ -213,6 +225,11 @@ export function loadTrialsFromFile(filePath) {
       } catch {
         // Ignore malformed lines
       }
+    }
+    if (skippedPartialSessions > 0) {
+      console.warn(
+        `Skipped ${skippedPartialSessions} incomplete session(s) (${skippedPartialTrials} trial(s), completed: false) in ${path.basename(filePath)}. Pass --include-partial to include them.`
+      );
     }
     return trials;
   }
@@ -559,16 +576,17 @@ export function formatReplayAblationMarkdown(res) {
   const baselineDesc = b
     ? `${b.source} (close ${b.closeThreshold.toFixed(3)} / open ${b.openThreshold.toFixed(3)} · base hold ${baseSelectMs}ms · ${b.baselineBlinkRatePerMin}/m · ${b.baselineBlinkDurationMs}ms)`
     : `Phase 0 default (base hold ${baseSelectMs}ms)`;
+  const fmtPct = (v) => `${Number(v ?? 0).toFixed(1)}%`;
   const lines = [
     `## Replay Ablation Report: Face-Only vs Full Presage Vitals`,
-    `- **Recording:** \`${res.fileName}\` (${f.frameCount} numeric frames · ${f.durationSec}s · ${f.shortBlinks} natural blinks · ${f.longSelects} deliberate long blinks)`,
+    `- **Recording:** \`${res.fileName}\` (${f.frameCount} numeric frames · ${f.durationSec}s · ${f.shortBlinks} natural ${f.shortBlinks === 1 ? 'blink' : 'blinks'} · ${f.longSelects} deliberate long ${f.longSelects === 1 ? 'blink' : 'blinks'})`,
     `- **Baseline Used:** ${baselineDesc}`,
     '',
     '| Arm | Avg Scan (ms) | Peak Scan (ms) | Avg Hold (ms) | Peak Hold (ms) | Pace Adj. Rate | Breathing READY | Pulse READY | HRV READY | Vitals Active in Pacing |',
     '| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |',
     `| Fixed Pace (Control) | 1600 | 1600 | ${baseSelectMs} | ${baseSelectMs} | 0.0% | n/a | n/a | n/a | 0.0% |`,
-    `| Comfort Pace — Face-Only | ${f.avgScanMs} | ${f.maxScanMs} | ${f.avgSelectMs} | ${f.maxSelectMs} | ${f.adjustedRatePct}% | ${f.breathingReadyPct}% | ${f.pulseReadyPct}% | ${f.hrvReadyPct}% | ${f.vitalsActiveEvalPct}% |`,
-    `| Comfort Pace — Full Presage Vitals | ${a.avgScanMs} | ${a.maxScanMs} | ${a.avgSelectMs} | ${a.maxSelectMs} | ${a.adjustedRatePct}% | ${a.breathingReadyPct}% | ${a.pulseReadyPct}% | ${a.hrvReadyPct}% | ${a.vitalsActiveEvalPct}% |`,
+    `| Comfort Pace — Face-Only | ${f.avgScanMs} | ${f.maxScanMs} | ${f.avgSelectMs} | ${f.maxSelectMs} | ${fmtPct(f.adjustedRatePct)} | ${fmtPct(f.breathingReadyPct)} | ${fmtPct(f.pulseReadyPct)} | ${fmtPct(f.hrvReadyPct)} | ${fmtPct(f.vitalsActiveEvalPct)} |`,
+    `| Comfort Pace — Full Presage Vitals | ${a.avgScanMs} | ${a.maxScanMs} | ${a.avgSelectMs} | ${a.maxSelectMs} | ${fmtPct(a.adjustedRatePct)} | ${fmtPct(a.breathingReadyPct)} | ${fmtPct(a.pulseReadyPct)} | ${fmtPct(a.hrvReadyPct)} | ${fmtPct(a.vitalsActiveEvalPct)} |`,
     '',
     `- **Full Vitals vs Face-Only Delta:** Avg Scan ${a.avgScanMs - f.avgScanMs >= 0 ? '+' : ''}${a.avgScanMs - f.avgScanMs} ms · Peak Scan ${a.maxScanMs - f.maxScanMs >= 0 ? '+' : ''}${a.maxScanMs - f.maxScanMs} ms · Avg Hold ${a.avgSelectMs - f.avgSelectMs >= 0 ? '+' : ''}${a.avgSelectMs - f.avgSelectMs} ms`,
   ];
@@ -784,7 +802,7 @@ async function main() {
       console.error(`File not found: ${filePath}`);
       process.exit(1);
     }
-    allTrials.push(...loadTrialsFromFile(filePath));
+    allTrials.push(...loadTrialsFromFile(filePath, { includePartial: opts.includePartial }));
   }
 
   if (allTrials.length === 0) {
