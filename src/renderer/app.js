@@ -47,6 +47,7 @@ const state = {
   blinkConsentArmed: false,
   blinkConsentTimer: null,
   helpAlertActive: false,
+  helpCallSpeakTimer: null,
   paceMode: 'comfort',
   toneOverride: 'auto',
   bioHudVisible: false,
@@ -684,17 +685,28 @@ function triggerHelpCallAlert(trigger = 'long_blink') {
   el.helpAlertBanner.classList.remove('hidden');
   el.appWorkspace.classList.add('help-alert-active');
   playHelpBell();
-  setTimeout(() => {
+  if (state.helpCallSpeakTimer) {
+    clearTimeout(state.helpCallSpeakTimer);
+    state.helpCallSpeakTimer = null;
+  }
+  state.helpCallSpeakTimer = setTimeout(() => {
+    state.helpCallSpeakTimer = null;
+    if (!state.helpAlertActive || state.screen !== 'workspace') return;
     void speakPhrase('I need help!', '', 'urgent', trigger, 'Help call (F7)');
   }, 420);
 }
 
-function dismissHelpAlert() {
+function dismissHelpAlert(silent = false) {
+  if (state.helpCallSpeakTimer) {
+    clearTimeout(state.helpCallSpeakTimer);
+    state.helpCallSpeakTimer = null;
+  }
+  if (!state.helpAlertActive) return;
   state.helpAlertActive = false;
   el.helpAlertBanner.classList.add('hidden');
   el.appWorkspace.classList.remove('help-alert-active');
   speech.stop();
-  showToast('Help call dismissed');
+  if (!silent) showToast('Help call dismissed');
 }
 
 // ================= F8: ROW-COLUMN SPELLING BOARD =================
@@ -839,9 +851,12 @@ function syncRecordingButtonsUi() {
 
 // ================= F9: SELF-SCORING TEST MODE =================
 function openTestModeModal() {
-  refreshTestSummaryUi();
   syncRecordingButtonsUi();
   el.testModeModal.classList.remove('hidden');
+  refreshTestSummaryUi();
+  requestAnimationFrame(() => {
+    if (!el.testModeModal.classList.contains('hidden')) refreshTestSummaryUi();
+  });
   el.startTestRunBtn.focus();
 }
 
@@ -1004,9 +1019,9 @@ function renderCustomBoardEditor() {
     box.innerHTML = `
       <div class="custom-tile-top">
         <select class="cb-icon" data-idx="${idx}" aria-label="Tile ${idx + 1} icon" ${isFixedAction ? 'disabled' : ''}>${iconOptionsHtml}</select>
-        <input class="cb-label" type="text" value="${escapeHtml(tile.label || '')}" placeholder="Label" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
+        <input class="cb-label" type="text" maxlength="32" value="${escapeHtml(tile.label || '')}" placeholder="Label" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
       </div>
-      <input class="cb-speak" type="text" value="${escapeHtml(tile.speakText || '')}" placeholder="${isFixedAction ? 'Built-in action' : 'Spoken sentence'}" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
+      <input class="cb-speak" type="text" maxlength="160" value="${escapeHtml(tile.speakText || '')}" placeholder="${isFixedAction ? 'Built-in action' : 'Spoken sentence'}" data-idx="${idx}" ${isFixedAction ? 'disabled' : ''} />
     `;
     el.customBoardRows.appendChild(box);
   });
@@ -1208,6 +1223,7 @@ function updateCameraLed({ mode = state.mode, paused = state.paused, error = fal
 function updatePauseUi() {
   el.pausedBanner.classList.toggle('hidden', !state.paused);
   el.phraseGrid.classList.toggle('is-paused', state.paused);
+  el.spellingView.classList.toggle('is-paused', state.paused);
   el.pauseBtn.classList.toggle('is-active', state.paused);
   el.pauseBtn.setAttribute('aria-pressed', String(state.paused));
   el.pauseBtn.innerHTML = state.paused
@@ -1441,7 +1457,7 @@ function enterWorkspace(mode) {
 async function returnToConsentScreen() {
   stopScanLoop();
   speech.stop();
-  dismissHelpAlert();
+  dismissHelpAlert(true);
   state.activeTestRunner = null;
   el.testActiveBanner.classList.add('hidden');
   await window.auraVoice.cancelCalibration();
@@ -1702,9 +1718,11 @@ window.auraVoice.onSessionStatus((status) => {
       if (!state.fillLightEnabled && !state.lowLightDismissed && now - state.tooDarkSinceMs >= 3000) {
         el.lowLightBanner.classList.remove('hidden');
       }
-    } else if (v.ok) {
+    } else {
       state.tooDarkSinceMs = null;
-      el.lowLightBanner.classList.add('hidden');
+      if (v.ok) {
+        el.lowLightBanner.classList.add('hidden');
+      }
     }
   }
   if (status.statusName === 'kError' || (status.error && !status.error.retryable)) {
@@ -1785,7 +1803,27 @@ el.calCancelBtn.addEventListener('click', async () => {
 el.testModeBtn.addEventListener('click', openTestModeModal);
 el.closeTestModalBtn.addEventListener('click', closeTestModeModal);
 el.startTestRunBtn.addEventListener('click', () => void startTestModeRun());
-el.stopTestRunBtn.addEventListener('click', () => void endTestModeRun(true));
+el.stopTestRunBtn.addEventListener('click', () => {
+  const runner = state.activeTestRunner;
+  if (!runner) {
+    void endTestModeRun(false);
+    return;
+  }
+  if (runner.isFinished()) {
+    void endTestModeRun(true);
+    return;
+  }
+  if (runner.trials.length === 0) {
+    void endTestModeRun(false);
+    showToast('Test run cancelled — no trials saved');
+    return;
+  }
+  const shouldSave = window.confirm(
+    `Save partial test run (${runner.trials.length}/${runner.totalTrials} trials) to local history? Click Cancel to discard without saving.`
+  );
+  void endTestModeRun(shouldSave);
+  if (!shouldSave) showToast('Partial test run discarded — not saved');
+});
 el.exportCsvBtn.addEventListener('click', async () => {
   const res = await window.auraVoice.exportTestCsv(state.testSessions);
   if (!res?.ok) {
@@ -1794,7 +1832,8 @@ el.exportCsvBtn.addEventListener('click', async () => {
   }
   if (!res.canceled) {
     if (res.storageStats) updateStorageStats(res.storageStats);
-    showToast(`Exported ${res.rowCount} trial(s) to ${res.filePath}`, 4500);
+    const label = res.fileName || 'auravoice-test.csv';
+    showToast(`Exported ${res.rowCount} trial(s) to ${label}`, 4500);
   }
 });
 
@@ -1930,6 +1969,8 @@ el.setMetricsModeSelect.addEventListener('change', async () => {
   const res = await window.auraVoice.switchMetricsMode(mode);
   if (res?.ok) {
     state.settings.metricsMode = res.metricsMode;
+    state.latestTelemetry.metricsMode = res.metricsMode;
+    el.consentMetricsMode.value = res.metricsMode;
     el.mockVitalsToggle.checked = res.metricsMode === 'all';
     showToast(`Posture mode switched to: ${res.metricsMode === 'all' ? 'Full Vitals' : 'Relaxed Face-Only'}`);
   } else {
@@ -2007,6 +2048,7 @@ el.saveCustomBoardBtn.addEventListener('click', async () => {
   if (res?.ok) {
     state.settings = res.settings;
     rebuildBoardsList();
+    renderCustomBoardEditor();
     renderBoardTabs();
     if (state.activeBoardId === 'custom') renderPhraseGrid();
     showToast('Saved Caregiver Custom Board (Custom tab)');
@@ -2106,9 +2148,14 @@ document.querySelectorAll('.sim-expr').forEach((btn) => {
 });
 
 el.mockVitalsToggle.addEventListener('change', async () => {
-  await window.auraVoice.mockSetVitals(el.mockVitalsToggle.checked);
+  const res = await window.auraVoice.mockSetVitals(el.mockVitalsToggle.checked);
+  const nextMode = res?.metricsMode || (el.mockVitalsToggle.checked ? 'all' : 'face');
+  if (state.settings) state.settings.metricsMode = nextMode;
+  state.latestTelemetry.metricsMode = nextMode;
+  el.setMetricsModeSelect.value = nextMode;
+  el.consentMetricsMode.value = nextMode;
   showToast(
-    el.mockVitalsToggle.checked
+    nextMode === 'all'
       ? 'Simulated Full Vitals on (breathing wave, pulse, HRV active)'
       : 'Simulated Full Vitals off (Face-Only mode)'
   );
@@ -2123,10 +2170,12 @@ window.addEventListener('keydown', (e) => {
       void disarmBlinkConsent('Caregiver Arm canceled — camera turned off.');
       return;
     }
+    const hadModalOpen = hasAnyModalOpen();
     if (!el.settingsModal.classList.contains('hidden')) closeSettingsModal();
     if (!el.testModeModal.classList.contains('hidden')) closeTestModeModal();
     if (!el.guideModal.classList.contains('hidden')) closeGuideModal();
     if (state.helpAlertActive) dismissHelpAlert();
+    if (!hadModalOpen && state.view === 'spelling') closeSpellingBoard();
     return;
   }
 
@@ -2145,8 +2194,19 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if ((e.code === 'Space' && !hasAnyModalOpen()) || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p')) {
+  const activeEl = document.activeElement;
+  const isFocusedChromeBtn = Boolean(
+    activeEl &&
+    activeEl.tagName === 'BUTTON' &&
+    activeEl.closest('.top-bar, #helpAlertBanner, #lowLightBanner, .board-tabs')
+  );
+
+  if (
+    (e.code === 'Space' && !hasAnyModalOpen() && !isFocusedChromeBtn) ||
+    (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p')
+  ) {
     e.preventDefault();
+    if (e.repeat) return;
     void togglePauseManual();
     return;
   }
@@ -2157,9 +2217,11 @@ window.addEventListener('keydown', (e) => {
     state.settings?.singleSwitchEnabled !== false &&
     !state.paused &&
     !state.calibrating &&
-    !hasAnyModalOpen()
+    !hasAnyModalOpen() &&
+    !isFocusedChromeBtn
   ) {
     e.preventDefault();
+    if (e.repeat) return;
     const tone = state.toneOverride !== 'auto' ? state.toneOverride : 'calm';
     const sourceLabel = state.toneOverride !== 'auto' ? 'Manual override' : 'Single-switch (Enter)';
 
@@ -2236,6 +2298,7 @@ async function bootstrap() {
   state.fillLightEnabled = Boolean(info.settings?.fillLightEnabled);
   state.recentPhrases = info.recentPhrases || [];
   state.testSessions = info.testSessions || [];
+  el.consentMetricsMode.value = info.settings?.metricsMode === 'all' ? 'all' : 'face';
 
   rebuildBoardsList();
   applyAccessibilityTheme();

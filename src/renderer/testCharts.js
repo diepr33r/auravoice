@@ -187,8 +187,8 @@ function drawSingleMetricChart(canvas, { title, unit, fixedVal, comfortVal, hasF
 }
 
 export function renderComparisonCharts({ errorCanvas, timeCanvas, undoCanvas }, comparison) {
-  const hasFixed = comparison.sessionCounts.fixed > 0;
-  const hasComfort = comparison.sessionCounts.comfort > 0;
+  const hasFixed = (comparison.fixed?.totalTrials || 0) > 0;
+  const hasComfort = (comparison.comfort?.totalTrials || 0) > 0;
 
   drawSingleMetricChart(errorCanvas, {
     title: 'Error rate (lower is better)',

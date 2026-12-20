@@ -758,6 +758,7 @@ function registerIpcHandlers() {
     currentSettings = store.saveSettings({ metricsMode: normalized });
 
     if (activeMode === 'mock' && activeSource instanceof MockSignalSource) {
+      activeMetricsMode = normalized;
       activeSource.setIncludeVitals(normalized === 'all');
       readinessTracker.setMetricsMode(normalized);
       readinessTracker.resetVitals();
@@ -871,6 +872,7 @@ function registerIpcHandlers() {
     return {
       ok: true,
       canceled: false,
+      fileName: path.basename(targetPath),
       filePath: targetPath,
       rowCount,
       storageStats: store.getStats(),
@@ -966,12 +968,14 @@ function registerIpcHandlers() {
 
   ipcMain.handle('auravoice:mock-set-vitals', (_event, enabled) => {
     if (activeSource instanceof MockSignalSource) {
-      activeSource.setIncludeVitals(Boolean(enabled));
-      readinessTracker.setMetricsMode(activeSource.metricsMode);
+      const includeVitals = Boolean(enabled);
+      activeMetricsMode = includeVitals ? 'all' : 'face';
+      activeSource.setIncludeVitals(includeVitals);
+      readinessTracker.setMetricsMode(activeMetricsMode);
       readinessTracker.resetVitals();
       breathingDetector.reset();
       evaluateComfortPaceNow();
-      return { ok: true, metricsMode: activeSource.metricsMode };
+      return { ok: true, metricsMode: activeMetricsMode };
     }
     return { ok: false };
   });

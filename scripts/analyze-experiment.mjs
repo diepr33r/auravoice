@@ -163,7 +163,7 @@ function normalizeTrial(raw) {
     comfortAdjusted = toBool(raw.comfortAdjusted);
   } else if (mode === 'comfort') {
     const scanShifted = scanIntervalMs !== null && Math.abs(scanIntervalMs - 1600) >= 80;
-    const selectShifted = minSelectMs !== null && Math.abs(minSelectMs - 600) >= 25;
+    const selectShifted = minSelectMs !== null && Math.abs(minSelectMs - 700) >= 25;
     comfortAdjusted = scanShifted || selectShifted;
   }
 

@@ -81,7 +81,7 @@ body.theme-high-contrast {
   --accent-ink: #000000;
   --positive: #00ff7f;
   --caution: #ffbe0b;
-  --danger: #ff4d4f;
+  --danger: #ff6b6d;
 }
 
 body.font-large { --font-scale: 1.1; }
@@ -1040,7 +1040,8 @@ body.theme-high-contrast.fill-light-on .workspace {
   grid-template-rows: repeat(3, 1fr);
   gap: 12px;
 }
-.phrase-grid.is-paused { opacity: 0.42; }
+.phrase-grid.is-paused,
+.spelling-view.is-paused { opacity: 0.42; }
 
 .tile {
   position: relative;
@@ -1138,6 +1139,9 @@ body.theme-high-contrast .tile.charging-pause {
 }
 body.theme-high-contrast .tile.scan-active {
   background: var(--accent-soft);
+}
+body.theme-high-contrast .tile.action-alert {
+  border-color: var(--danger);
 }
 
 /* Signature Circular Eye-Hold Arc */

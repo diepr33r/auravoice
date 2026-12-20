@@ -13,6 +13,7 @@ import {
   formatConditionLabel,
 } from '../src/testing/testSession.js';
 import { LocalStore } from '../src/storage/localStore.js';
+import { renderComparisonCharts } from '../src/renderer/testCharts.js';
 
 const SAMPLE_TILES = [
   { id: 'yes', label: 'Yes', action: 'speak' },
@@ -202,4 +203,77 @@ test('TestSessionRunner subtracts Pause duration from selectionTimeMs and attrib
   assert.equal(r3.completed, true);
   assert.equal(r3.trial.undoCount, 1);
   assert.equal(r3.session.summary.totalUndos, 2);
+});
+
+test('TestSessionRunner defaults baseMinSelectMs to 700 and marks partial vs completed records', () => {
+  const runner = new TestSessionRunner({
+    mode: 'comfort',
+    condition: 'fresh',
+    metricsMode: 'face',
+    totalTrials: 3,
+    candidateTiles: SAMPLE_TILES,
+  });
+
+  assert.equal(runner.baseMinSelectMs, 700);
+  assert.equal(runner.isFinished(), false);
+
+  runner.recordSelection(runner.currentTarget, { scanIntervalMs: 1600, minSelectMs: 700 }, runner.trialStartedAtMs + 1000);
+  const partialRec = runner.toSessionRecord();
+  assert.equal(partialRec.completed, false);
+  assert.equal(partialRec.completedTrials, 1);
+  assert.equal(partialRec.totalTrials, 3);
+
+  runner.recordSelection(runner.currentTarget, { scanIntervalMs: 1600, minSelectMs: 700 }, runner.trialStartedAtMs + 1000);
+  runner.recordSelection(runner.currentTarget, { scanIntervalMs: 1600, minSelectMs: 700 }, runner.trialStartedAtMs + 1000);
+  assert.equal(runner.isFinished(), true);
+
+  const doneRec = runner.toSessionRecord();
+  assert.equal(doneRec.completed, true);
+  assert.equal(doneRec.completedTrials, 3);
+  assert.equal(doneRec.totalTrials, 3);
+});
+
+test('compareFixedVsComfort and renderComparisonCharts treat 0-trial sessions as n/a (not 0%)', () => {
+  const cmp = compareFixedVsComfort([{ id: 'empty_f', mode: 'fixed', trials: [] }]);
+  assert.equal(cmp.fixed.totalTrials, 0);
+  assert.equal(cmp.comfort.totalTrials, 0);
+
+  const prevWindow = globalThis.window;
+  const prevDoc = globalThis.document;
+  try {
+    globalThis.window = { devicePixelRatio: 1 };
+    globalThis.document = { body: { classList: { contains: () => false } } };
+
+    const makeCanvas = () => {
+      const texts = [];
+      const ctx = new Proxy({}, {
+        get(_t, prop) {
+          if (prop === 'fillText') return (txt) => texts.push(String(txt));
+          return () => {};
+        },
+        set() { return true; },
+      });
+      return {
+        width: 0,
+        height: 0,
+        attrs: {},
+        texts,
+        getBoundingClientRect: () => ({ width: 260, height: 168 }),
+        getContext: () => ctx,
+        setAttribute(k, v) { this.attrs[k] = v; },
+      };
+    };
+
+    const errCv = makeCanvas();
+    const timeCv = makeCanvas();
+    const undoCv = makeCanvas();
+    renderComparisonCharts({ errorCanvas: errCv, timeCanvas: timeCv, undoCanvas: undoCv }, cmp);
+
+    assert.equal(errCv.attrs['aria-label'], 'Error rate (lower is better): no test sessions recorded yet');
+    assert.ok(errCv.texts.includes('Run a test session to populate'));
+    assert.ok(!errCv.texts.includes('0%'));
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDoc;
+  }
 });

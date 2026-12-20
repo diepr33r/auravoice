@@ -167,7 +167,7 @@ export class TestSessionRunner {
     condition = 'fresh',
     metricsMode = 'face',
     baseScanIntervalMs = 1600,
-    baseMinSelectMs = 600,
+    baseMinSelectMs = 700,
     totalTrials = 10,
     candidateTiles = [],
     rng = Math.random,
@@ -177,7 +177,7 @@ export class TestSessionRunner {
     this.condition = normalizeCondition(condition);
     this.metricsMode = metricsMode === 'all' ? 'all' : 'face';
     this.baseScanIntervalMs = Number(baseScanIntervalMs) || 1600;
-    this.baseMinSelectMs = Number(baseMinSelectMs) || 600;
+    this.baseMinSelectMs = Number(baseMinSelectMs) || 700;
     this.totalTrials = Math.max(1, Number(totalTrials) || 10);
     // Only pick speak/alert tiles as targets (exclude Spell & Back/Undo)
     this.candidateTiles = candidateTiles.filter(
@@ -339,6 +339,10 @@ export class TestSessionRunner {
     };
   }
 
+  isFinished() {
+    return Boolean(this.completed);
+  }
+
   toSessionRecord() {
     return {
       id: this.id,
@@ -347,6 +351,8 @@ export class TestSessionRunner {
       mode: this.mode,
       condition: this.condition,
       metricsMode: this.metricsMode,
+      completed: this.isFinished(),
+      completedTrials: this.trials.length,
       totalTrials: this.totalTrials,
       trials: [...this.trials],
       summary: summarizeTrials(this.trials),
