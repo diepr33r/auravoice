@@ -31,6 +31,7 @@ export class CalibrationSession {
 
   reset() {
     this._active = false;
+    this._mode = 'full';
     this._startedAtMs = 0;
     this._stage1EndMs = 0;
     this._openEarSamples = [];
@@ -46,10 +47,14 @@ export class CalibrationSession {
     return this._active;
   }
 
-  start(durationMs = null, nowMs = Date.now()) {
+  start(durationMs = null, nowMs = Date.now(), options = {}) {
     this.reset();
-    if (durationMs && durationMs >= 5000) {
+    this._mode = options?.mode === 'quick' ? 'quick' : 'full';
+    this.stage2Fraction = this._mode === 'quick' ? 0.40 : 0.75;
+    if (durationMs && durationMs >= 4000) {
       this.durationMs = durationMs;
+    } else {
+      this.durationMs = this._mode === 'quick' ? 5000 : 60_000;
     }
     this._active = true;
     this._startedAtMs = nowMs;
@@ -81,7 +86,7 @@ export class CalibrationSession {
 
     if (typeof frame.ear === 'number' && Number.isFinite(frame.ear)) {
       if (!inStage2) {
-        if (!frame.sdkBlinking && frame.ear > 0.13) {
+        if (!frame.sdkBlinking && frame.ear >= 0.09) {
           this._openEarSamples.push(frame.ear);
         }
       } else {
@@ -108,12 +113,13 @@ export class CalibrationSession {
       return {
         progress: {
           active: false,
+          mode: this._mode,
           progress: 1,
           elapsedSec: this.durationMs / 1000,
           totalSec: this.durationMs / 1000,
           remainingSec: 0,
           stage: 'complete',
-          prompt: 'Calibration complete!',
+          prompt: this._mode === 'quick' ? 'Quick 5s Tune complete!' : 'Calibration complete!',
         },
         completed: true,
         result,
@@ -133,29 +139,41 @@ export class CalibrationSession {
     const remainingSec = Math.max(0, Math.ceil((this.durationMs - elapsedMs) / 1000));
     const inStage2 = progress >= this.stage2Fraction;
 
+    const prompt =
+      this._mode === 'quick'
+        ? inStage2
+          ? 'Quick Tune 2/2 (3s): Close your eyes firmly 2 times (~0.8s each) to lock your threshold.'
+          : 'Quick Tune 1/2 (2s): Look naturally at the screen with eyes open under current lighting.'
+        : inStage2
+          ? 'Step 2/2: Firmly close your eyes for ~1 second (2–3 times) to calibrate your closed-eye EAR.'
+          : 'Step 1/2: Look naturally at the screen and blink normally to measure your personal baseline.';
+
     return {
       active: this._active,
+      mode: this._mode,
       progress,
       elapsedSec: elapsedMs / 1000,
       totalSec: this.durationMs / 1000,
       remainingSec,
       stage: inStage2 ? 'closed_eye' : 'natural_baseline',
-      prompt: inStage2
-        ? 'Step 2/2: Firmly close your eyes for ~1 second (2–3 times) to calibrate your closed-eye EAR.'
-        : 'Step 1/2: Look naturally at the screen and blink normally to measure your personal baseline.',
+      prompt,
     };
   }
 
   finish() {
     this._active = false;
 
+    const isQuick = this._mode === 'quick';
+    const minOpenSamples = isQuick ? 8 : 15;
+    const minClosedSamples = isQuick ? 6 : 10;
+
     const sortedOpen = [...this._openEarSamples].sort((a, b) => a - b);
     const openEarMedian =
-      sortedOpen.length >= 15 ? percentile(sortedOpen, 50) : 0.220;
+      sortedOpen.length >= minOpenSamples ? percentile(sortedOpen, 50) : 0.220;
 
     const sortedClosed = [...this._stage2EarSamples].sort((a, b) => a - b);
     const candidateClosed =
-      sortedClosed.length >= 10 ? percentile(sortedClosed, 5) : null;
+      sortedClosed.length >= minClosedSamples ? percentile(sortedClosed, 5) : null;
 
     // Derive personalized thresholds if user actually performed firm closures in Stage 2;
     // otherwise safely fall back to verified Phase 0 thresholds (0.110 / 0.140).
@@ -164,10 +182,11 @@ export class CalibrationSession {
     let openThreshold = DEFAULT_LONG_BLINK_CONFIG.openThreshold;
     let usedPersonalizedEar = false;
 
-    const MIN_HYSTERESIS = 0.025;
+    const MIN_HYSTERESIS = isQuick ? 0.022 : 0.025;
     const OPEN_SAFETY_MARGIN = 0.015;
+    const MIN_SEPARATION = isQuick ? 0.035 : 0.065;
 
-    if (candidateClosed !== null && openEarMedian - candidateClosed >= 0.065) {
+    if (candidateClosed !== null && openEarMedian - candidateClosed >= MIN_SEPARATION) {
       const candidateClosedRounded = Number(candidateClosed.toFixed(3));
       const rawClose = clamp(
         candidateClosedRounded + 0.35 * (openEarMedian - candidateClosedRounded),
@@ -184,8 +203,9 @@ export class CalibrationSession {
         nextOpen = clamp(nextClose + 0.030, nextClose + MIN_HYSTERESIS, prefOpenMax);
       } else {
         // Dim-room low openEarMedian: gently lower closeThreshold within safe floor above closedEarMin
-        // while strictly preserving >= 0.025 hysteresis and safety margin below open eyes.
-        const safeFloor = Math.max(candidateClosedRounded + 0.020, 0.085);
+        // while strictly preserving >= MIN_HYSTERESIS and safety margin below open eyes.
+        const minCloseClearance = isQuick ? 0.010 : 0.020;
+        const safeFloor = Math.max(candidateClosedRounded + minCloseClearance, 0.085);
         nextClose = Math.max(safeFloor, Math.min(rawClose, hardOpenMax - MIN_HYSTERESIS));
         nextOpen = Math.min(hardOpenMax, nextClose + 0.030);
       }
@@ -231,6 +251,7 @@ export class CalibrationSession {
 
     return {
       calibratedAtIso: new Date().toISOString(),
+      mode: this._mode,
       durationSec: Math.round(this.durationMs / 1000),
       openEarMedian: Number(openEarMedian.toFixed(3)),
       closedEarMin: Number(closedEarMin.toFixed(3)),

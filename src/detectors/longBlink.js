@@ -55,6 +55,13 @@ function clamp01(value) {
   return clamp(value, 0, 1);
 }
 
+function percentile(values, p) {
+  if (!values || values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((p / 100) * (sorted.length - 1))));
+  return sorted[idx];
+}
+
 export class LongBlinkDetector {
   constructor(config = {}) {
     this.config = { ...DEFAULT_LONG_BLINK_CONFIG };
@@ -110,6 +117,9 @@ export class LongBlinkDetector {
     this._cooldownUntilMs = -Infinity;
     this._lastTimestampMs = null;
     this._liveOpenEar = null;
+    this._openEarWindow = [];
+    this._lowOpenStreak = 0;
+    this._lastSdkBlinking = false;
     this._pendingCloseFrames = 0;
     this._pendingCloseStartMs = 0;
     this._pendingMinEar = Infinity;
@@ -135,24 +145,30 @@ export class LongBlinkDetector {
 
     if ((mode === EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE || cfg.adaptiveThreshold) && this._liveOpenEar !== null) {
       const openEar = this._liveOpenEar;
-      // Verified against Phase 0 real 5m evening recording (open p50 = 0.201, p10 = 0.171):
-      // Stay at base 0.110 when openEar >= 0.200; when dim light compresses openEar < 0.200,
-      // gently lift closeThreshold up to 0.128 with tight 0.025 hysteresis so 0.125 closures
-      // are caught while keeping <= 1 FP in 5 minutes.
       let adaptedClose = cfg.closeThreshold;
-      let adaptedHysteresis = Math.max(0.025, cfg.openThreshold - cfg.closeThreshold);
-      if (openEar < 0.200) {
+      let adaptedOpen = cfg.openThreshold;
+
+      if (openEar < 0.165) {
+        // Severely dim / compressed eye opening (< 0.165): combine relative drop (~75% of openEar)
+        // with absolute safety bounds so closures like 0.145 -> 0.105 trigger reliably without deadlock.
+        const relClose = Math.max(openEar * 0.75, openEar - 0.038);
+        adaptedClose = clamp(relClose, 0.080, Math.min(0.155, openEar - 0.032));
+        adaptedOpen = Math.min(openEar - 0.012, adaptedClose + 0.024);
+        if (adaptedOpen < adaptedClose + 0.022) {
+          adaptedClose = Math.max(0.075, adaptedOpen - 0.022);
+        }
+      } else if (openEar < 0.200) {
+        // Moderately dim room (0.165..0.199, e.g. evening 0.191): gently lift closeThreshold
+        // up to 0.128 while preserving >= 0.042 margin below open eyes.
         const lift = (0.200 - openEar) * 1.8;
-        adaptedClose = clamp(cfg.closeThreshold + lift, cfg.closeThreshold, 0.128);
-        adaptedHysteresis = 0.025;
+        adaptedClose = clamp(cfg.closeThreshold + lift, cfg.closeThreshold, Math.min(0.128, openEar - 0.042));
+        adaptedOpen = clamp(
+          adaptedClose + 0.025,
+          adaptedClose + 0.022,
+          Math.max(adaptedClose + 0.022, openEar - 0.018)
+        );
       }
-      // Strict upper safety guard: maintain >= 0.045 margin below open eyes
-      adaptedClose = Math.min(adaptedClose, Math.max(0.095, openEar - 0.045));
-      const adaptedOpen = clamp(
-        adaptedClose + adaptedHysteresis,
-        adaptedClose + 0.025,
-        Math.max(adaptedClose + 0.025, openEar - 0.020)
-      );
+      // Bright / normal room (openEar >= 0.200): stay anchored at verified base / calibrated thresholds.
       return {
         closeThreshold: Number(adaptedClose.toFixed(4)),
         openThreshold: Number(adaptedOpen.toFixed(4)),
@@ -174,8 +190,12 @@ export class LongBlinkDetector {
    *
    * @param {number | null} ear
    * @param {number} timestampMs Monotonic timestamp in milliseconds
+   * @param {object} [options] Optional fusion flags (e.g. { sdkBlinking: boolean })
    */
-  update(ear, timestampMs) {
+  update(ear, timestampMs, options = {}) {
+    const sdkBlinking = Boolean(options?.sdkBlinking);
+    this._lastSdkBlinking = sdkBlinking;
+
     if (typeof timestampMs !== 'number' || !Number.isFinite(timestampMs)) {
       return this._snapshot(ear ?? null, 0, null);
     }
@@ -224,23 +244,61 @@ export class LongBlinkDetector {
       maxHysteresisHoverMs,
       pauseHoldMs,
       cooldownMs,
-      openEarEmaAlpha,
     } = this.config;
 
-    // Update liveOpenEar ONLY from clearly open, non-closed frames (never dragged down by blinks)
-    if (!this._closed && ear > openThreshold + 0.02 && ear <= 0.42) {
-      if (this._liveOpenEar === null) {
-        this._liveOpenEar = ear;
-      } else {
-        this._liveOpenEar = openEarEmaAlpha * ear + (1 - openEarEmaAlpha) * this._liveOpenEar;
+    // Rolling upper-envelope (p75) open-eye tracker — breaks the low-light deadlock where
+    // `ear > openThreshold + 0.02` froze `_liveOpenEar = null` in dim rooms (0.13-0.16 open EAR),
+    // while keeping downward-gaze dips and active closures from dragging `_liveOpenEar` down.
+    if (!this._closed && this._pendingCloseFrames === 0 && !sdkBlinking && ear >= 0.090 && ear <= 0.45) {
+      const belowExpectedOpen = this._liveOpenEar !== null && ear < this._liveOpenEar * 0.65;
+      const enteringClosure = this._liveOpenEar !== null && ear <= closeThreshold;
+
+      if (belowExpectedOpen) {
+        this._lowOpenStreak += 1;
+        if (this._lowOpenStreak >= 45) {
+          // Sustained ~1.5s dim opening -> re-seed window at new ambient light level
+          this._openEarWindow = [ear];
+          this._liveOpenEar = 0.08 * ear + 0.92 * this._liveOpenEar;
+          this._lowOpenStreak = 0;
+        }
+      } else if (!enteringClosure) {
+        this._lowOpenStreak = 0;
+        this._openEarWindow.push(ear);
+        if (this._openEarWindow.length > 60) {
+          this._openEarWindow.shift();
+        }
+        if (this._openEarWindow.length >= 12) {
+          const p75 = percentile(this._openEarWindow, 75);
+          if (p75 !== null) {
+            this._liveOpenEar = this._liveOpenEar === null ? p75 : 0.08 * p75 + 0.92 * this._liveOpenEar;
+          }
+        } else if (this._liveOpenEar === null && ear >= 0.12) {
+          this._liveOpenEar = ear;
+        }
       }
     }
+
+    // Recompute thresholds if _liveOpenEar just adapted on an open frame
+    const activeEff = !this._closed ? this.getEffectiveThresholds() : eff;
+    const activeClose = activeEff.closeThreshold;
+    const activeOpen = activeEff.openThreshold;
+
+    // Presage SDK Blinking Assist (active in auto_adaptive mode):
+    // When dim lighting compresses EAR so it stays above closeThreshold, fuse sdk.face.blinking
+    // only if EAR has clearly dropped relative to liveOpenEar.
+    const sdkAssistActive =
+      this.config.sensitivityMode === EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE &&
+      sdkBlinking &&
+      this._liveOpenEar !== null &&
+      ear <= this._liveOpenEar * 0.78 &&
+      ear <= activeClose + 0.025 &&
+      ear <= this._liveOpenEar - 0.032;
 
     let event = null;
 
     if (!this._closed) {
       const confirmFrames = Math.max(1, Math.round(this.config.minCloseConfirmFrames || 1));
-      if (timestampMs >= this._cooldownUntilMs && ear <= closeThreshold) {
+      if (timestampMs >= this._cooldownUntilMs && (ear <= activeClose || sdkAssistActive)) {
         if (this._pendingCloseFrames === 0) {
           this._pendingCloseStartMs = timestampMs;
           this._pendingMinEar = ear;
@@ -265,7 +323,7 @@ export class LongBlinkDetector {
         this._pendingCloseStartMs = 0;
         this._pendingMinEar = Infinity;
       }
-      return this._snapshot(ear, timestampMs, null);
+      return this._snapshot(ear, timestampMs, null, sdkAssistActive);
     }
 
     // Currently in eye-closed state.
@@ -277,11 +335,14 @@ export class LongBlinkDetector {
 
     // Track whether the eye is firmly closed vs hovering in the hysteresis band
     // (prevents brief blinks followed by downward gaze from accumulating hold time).
-    const firmBandCeiling = Math.min(openThreshold - 0.004, closeThreshold + 0.008);
-    if (ear <= firmBandCeiling) {
+    const firmBandCeiling = Math.min(activeOpen - 0.004, activeClose + 0.008);
+    const isFirm = ear <= firmBandCeiling || sdkAssistActive;
+    const isOpen = ear >= activeOpen && !sdkAssistActive;
+
+    if (isFirm) {
       this._firmClosedMs += dt;
       this._hoverMs = 0;
-    } else if (ear < openThreshold) {
+    } else if (!isOpen) {
       this._hoverMs += dt;
       if (!this._pauseTriggered && this._hoverMs > maxHysteresisHoverMs) {
         // Eyes lingered half-open in the hysteresis band (e.g., downward gaze) -> cancel closure!
@@ -301,11 +362,11 @@ export class LongBlinkDetector {
             timestampMs,
           };
         }
-        return this._snapshot(ear, timestampMs, event);
+        return this._snapshot(ear, timestampMs, event, sdkAssistActive);
       }
     }
 
-    if (ear >= openThreshold) {
+    if (isOpen) {
       // Eye reopened.
       const minEar = this._minEar;
       const firmMs = this._firmClosedMs;
@@ -340,7 +401,7 @@ export class LongBlinkDetector {
         };
       }
 
-      return this._snapshot(ear, timestampMs, event);
+      return this._snapshot(ear, timestampMs, event, sdkAssistActive);
     }
 
     // Still closed: fire pause_toggle immediately once pauseHoldMs is reached with firm closure.
@@ -355,10 +416,10 @@ export class LongBlinkDetector {
       };
     }
 
-    return this._snapshot(ear, timestampMs, event);
+    return this._snapshot(ear, timestampMs, event, sdkAssistActive);
   }
 
-  _snapshot(ear, timestampMs, event) {
+  _snapshot(ear, timestampMs, event, sdkAssistActive = false) {
     const { minSelectMs, visualDelayMs, pauseRampStartMs, pauseHoldMs } = this.config;
 
     if (!this._closed) {
@@ -370,6 +431,7 @@ export class LongBlinkDetector {
         selectProgress: 0,
         pauseProgress: 0,
         ear,
+        sdkAssistActive: Boolean(sdkAssistActive),
         event,
       };
     }
@@ -401,6 +463,7 @@ export class LongBlinkDetector {
       selectProgress,
       pauseProgress,
       ear,
+      sdkAssistActive: Boolean(sdkAssistActive),
       event,
     };
   }

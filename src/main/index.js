@@ -368,8 +368,8 @@ function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = f
       breathingDetector.update(frame.breathingTrace, tsMs);
     }
 
-    // 2. Run LongBlinkDetector & mark pre-closure expression anchor on open -> closed edge.
-    const det = detector.update(frame.ear, tsMs);
+    // 2. Run LongBlinkDetector (fusing Presage sdk.face.blinking) & mark pre-closure expression anchor.
+    const det = detector.update(frame.ear, tsMs, { sdkBlinking: Boolean(frame.sdkBlinking) });
     const hasFiniteEar = typeof frame.ear === 'number' && Number.isFinite(frame.ear);
     if (hasFiniteEar) {
       clearEarStallTimer();
@@ -393,29 +393,44 @@ function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = f
       const nowWall = Date.now();
       if (calStep.completed && calStep.result) {
         const res = calStep.result;
+        // Quick 5s Lighting Tune preserves previously calibrated blink-timing & vitals anchors
+        const mergedBaseline =
+          res.mode === 'quick' && currentSettings.baseline
+            ? {
+                ...currentSettings.baseline,
+                calibratedAtIso: res.calibratedAtIso,
+                mode: 'quick',
+                openEarMedian: res.openEarMedian,
+                closedEarMin: res.closedEarMin,
+                closeThreshold: res.closeThreshold,
+                openThreshold: res.openThreshold,
+                usedPersonalizedEar: res.usedPersonalizedEar,
+              }
+            : res;
         currentSettings = store.saveSettings({
-          baseline: res,
+          baseline: mergedBaseline,
           detector: {
-            closeThreshold: res.closeThreshold,
-            openThreshold: res.openThreshold,
+            closeThreshold: mergedBaseline.closeThreshold,
+            openThreshold: mergedBaseline.openThreshold,
           },
         });
-        applyBaselineToModules(res);
+        applyBaselineToModules(mergedBaseline);
         const evalOut = evaluateComfortPaceNow(tsMs);
         store.appendEvent({
           type: 'calibration_completed',
+          mode: res.mode || 'full',
           durationSec: res.durationSec,
-          openEarMedian: res.openEarMedian,
-          closedEarMin: res.closedEarMin,
-          closeThreshold: res.closeThreshold,
-          openThreshold: res.openThreshold,
-          baselineBlinkRatePerMin: res.baselineBlinkRatePerMin,
-          baselineBlinkDurationMs: res.baselineBlinkDurationMs,
+          openEarMedian: mergedBaseline.openEarMedian,
+          closedEarMin: mergedBaseline.closedEarMin,
+          closeThreshold: mergedBaseline.closeThreshold,
+          openThreshold: mergedBaseline.openThreshold,
+          baselineBlinkRatePerMin: mergedBaseline.baselineBlinkRatePerMin,
+          baselineBlinkDurationMs: mergedBaseline.baselineBlinkDurationMs,
         });
         sendToRenderer('auravoice:calibration-update', {
           completed: true,
           progress: calStep.progress,
-          result: res,
+          result: mergedBaseline,
           settings: currentSettings,
           comfortPace: evalOut.pace,
           storageStats: store.getStats(),
@@ -718,16 +733,25 @@ function registerIpcHandlers() {
     return { ok: true, toneOverride: expressionTone.manualOverride };
   });
 
-  ipcMain.handle('auravoice:start-calibration', (_event, durationMs) => {
+  ipcMain.handle('auravoice:start-calibration', (_event, durationOrOptions) => {
+    const isObj = durationOrOptions && typeof durationOrOptions === 'object';
+    const mode = isObj && durationOrOptions.mode === 'quick' ? 'quick' : 'full';
+    const rawDuration = isObj ? durationOrOptions.durationMs : durationOrOptions;
     const targetMs =
-      typeof durationMs === 'number' && durationMs >= 5000
-        ? durationMs
-        : activeMode === 'mock'
-          ? 15_000
-          : 60_000;
-    const progress = calibration.start(targetMs, currentSignalNowMs());
+      typeof rawDuration === 'number' && rawDuration >= 4000
+        ? rawDuration
+        : mode === 'quick'
+          ? 5000
+          : activeMode === 'mock'
+            ? 15_000
+            : 60_000;
+    const progress = calibration.start(targetMs, currentSignalNowMs(), { mode });
     detector.reset();
-    store.appendEvent({ type: 'calibration_started', durationSec: Math.round(targetMs / 1000) });
+    store.appendEvent({
+      type: 'calibration_started',
+      mode,
+      durationSec: Math.round(targetMs / 1000),
+    });
     return { ok: true, progress };
   });
 

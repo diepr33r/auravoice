@@ -51,9 +51,11 @@ const state = {
   paceMode: 'comfort',
   toneOverride: 'auto',
   bioHudVisible: false,
-  fillLightEnabled: false,
+  fillLightLevel: 'off', // 'off' | 'soft' | 'bright'
+  autoFillTriggeredForDarkStreak: false,
   tooDarkSinceMs: null,
   lowLightDismissed: false,
+  lastValidationCode: 'Waiting',
   effectiveScanMs: 1600,
   effectiveSelectMs: 700,
   baseBoards: [],
@@ -86,6 +88,7 @@ const state = {
   lastEarStr: '',
   lastBlinkStatsStr: '',
   lastExplainStr: '',
+  lastDiagStr: '',
   badgeNodes: {},
   badgeCache: {},
 };
@@ -113,6 +116,7 @@ const el = {
   testModeBtn: document.getElementById('testModeBtn'),
   toggleHudBtn: document.getElementById('toggleHudBtn'),
   fillLightBtn: document.getElementById('fillLightBtn'),
+  fillLightBtnLabel: document.getElementById('fillLightBtnLabel'),
   guideBtn: document.getElementById('guideBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   pauseBtn: document.getElementById('pauseBtn'),
@@ -143,7 +147,9 @@ const el = {
   handsFreeNextBoardBtn: document.getElementById('handsFreeNextBoardBtn'),
   scanBoardSwitchToggle: document.getElementById('scanBoardSwitchToggle'),
   lowLightBanner: document.getElementById('lowLightBanner'),
+  lowLightBannerText: document.getElementById('lowLightBannerText'),
   lowLightFillBtn: document.getElementById('lowLightFillBtn'),
+  lowLightQuickTuneBtn: document.getElementById('lowLightQuickTuneBtn'),
   lowLightRecalBtn: document.getElementById('lowLightRecalBtn'),
   lowLightDismissBtn: document.getElementById('lowLightDismissBtn'),
   holdBanner: document.getElementById('holdBanner'),
@@ -162,6 +168,7 @@ const el = {
   comfortExplainText: document.getElementById('comfortExplainText'),
   readinessBadges: document.getElementById('readinessBadges'),
   hudBlinkStatsText: document.getElementById('hudBlinkStatsText'),
+  hudDiagText: document.getElementById('hudDiagText'),
   hudBaselineText: document.getElementById('hudBaselineText'),
   earCanvas: document.getElementById('earCanvas'),
   breathingCanvas: document.getElementById('breathingCanvas'),
@@ -182,6 +189,7 @@ const el = {
   storageStatsText: document.getElementById('storageStatsText'),
 
   calibrationModal: document.getElementById('calibrationModal'),
+  calModalTitle: document.getElementById('calModalTitle'),
   calPromptText: document.getElementById('calPromptText'),
   calProgressFill: document.getElementById('calProgressFill'),
   calStageBadge: document.getElementById('calStageBadge'),
@@ -221,11 +229,14 @@ const el = {
   setMetricsModeSelect: document.getElementById('setMetricsModeSelect'),
   setSensitivitySelect: document.getElementById('setSensitivitySelect'),
   setHighContrastToggle: document.getElementById('setHighContrastToggle'),
-  setFillLightToggle: document.getElementById('setFillLightToggle'),
+  setFillLightLevelSelect: document.getElementById('setFillLightLevelSelect'),
+  setAutoFillLightToggle: document.getElementById('setAutoFillLightToggle'),
   setSingleSwitchToggle: document.getElementById('setSingleSwitchToggle'),
   setFontSizeSelect: document.getElementById('setFontSizeSelect'),
   soundCuesToggle: document.getElementById('soundCuesToggle'),
+  settingsQuickTuneBtn: document.getElementById('settingsQuickTuneBtn'),
   settingsRecalibrateBtn: document.getElementById('settingsRecalibrateBtn'),
+  settingsDiagText: document.getElementById('settingsDiagText'),
   deleteDataBtn: document.getElementById('deleteDataBtn'),
   customBoardRows: document.getElementById('customBoardRows'),
   resetCustomBoardBtn: document.getElementById('resetCustomBoardBtn'),
@@ -362,19 +373,27 @@ function getScanSlotCount() {
 function applyAccessibilityTheme() {
   const highContrast = Boolean(state.settings?.highContrast);
   const fontSize = state.settings?.fontSize || 'normal';
-  const fillLight = Boolean(state.fillLightEnabled);
+  const level = ['off', 'soft', 'bright'].includes(state.fillLightLevel) ? state.fillLightLevel : 'off';
+  const fillOn = level !== 'off';
   document.body.classList.toggle('theme-high-contrast', highContrast);
   document.body.classList.toggle('font-large', fontSize === 'large');
   document.body.classList.toggle('font-xlarge', fontSize === 'xlarge');
-  document.body.classList.toggle('fill-light-on', fillLight);
+  document.body.classList.toggle('fill-light-on', fillOn);
+  document.body.classList.toggle('fill-light-soft', level === 'soft');
+  document.body.classList.toggle('fill-light-bright', level === 'bright');
   if (el.fillLightBtn) {
-    el.fillLightBtn.classList.toggle('active-toggle', fillLight);
-    el.fillLightBtn.setAttribute('aria-pressed', String(fillLight));
+    el.fillLightBtn.classList.toggle('active-toggle', level === 'soft');
+    el.fillLightBtn.classList.toggle('fill-bright', level === 'bright');
+    el.fillLightBtn.setAttribute('aria-pressed', String(fillOn));
   }
-  if (el.setFillLightToggle) {
-    el.setFillLightToggle.checked = fillLight;
+  if (el.fillLightBtnLabel) {
+    el.fillLightBtnLabel.textContent =
+      level === 'bright' ? 'Fill: Bright' : level === 'soft' ? 'Fill: Soft' : 'Fill Light';
   }
-  if (fillLight && el.lowLightBanner) {
+  if (el.setFillLightLevelSelect) {
+    el.setFillLightLevelSelect.value = level;
+  }
+  if (level === 'bright' && el.lowLightBanner && !state.autoFillTriggeredForDarkStreak) {
     el.lowLightBanner.classList.add('hidden');
   }
 }
@@ -1073,7 +1092,8 @@ function syncSettingsControls() {
   el.setMetricsModeSelect.value = state.settings.metricsMode || 'face';
   el.setSensitivitySelect.value = state.settings.earSensitivity || 'auto_adaptive';
   el.setHighContrastToggle.checked = Boolean(state.settings.highContrast);
-  el.setFillLightToggle.checked = Boolean(state.fillLightEnabled);
+  if (el.setFillLightLevelSelect) el.setFillLightLevelSelect.value = state.fillLightLevel || 'off';
+  if (el.setAutoFillLightToggle) el.setAutoFillLightToggle.checked = state.settings.autoFillLight !== false;
   el.setSingleSwitchToggle.checked = state.settings.singleSwitchEnabled !== false;
   el.setFontSizeSelect.value = state.settings.fontSize || 'normal';
   el.soundCuesToggle.checked = Boolean(state.settings.soundCuesEnabled);
@@ -1425,7 +1445,9 @@ function enterWorkspace(mode) {
   state.calibrating = false;
   resetArmBlinkConsentUi();
   state.tooDarkSinceMs = null;
+  state.autoFillTriggeredForDarkStreak = false;
   state.lowLightDismissed = false;
+  state.lastValidationCode = 'Waiting';
   state.scanIndex = 0;
   state.effectiveScanMs = state.settings?.scanIntervalMs || 1600;
   state.effectiveSelectMs = state.settings?.detector?.minSelectMs || 700;
@@ -1515,14 +1537,20 @@ async function startSessionFlow(mode) {
   else if (mode === 'replay') showToast(`Replaying ${res.fileName}`);
 }
 
-async function startCalibrationFlow() {
+async function startCalibrationFlow(mode = 'full') {
   if (state.screen !== 'workspace') return;
   closeSettingsModal();
-  const durationMs = state.mode === 'mock' ? 15_000 : 60_000;
-  const res = await window.auraVoice.startCalibration(durationMs);
+  const isQuick = mode === 'quick';
+  const durationMs = isQuick ? 5000 : state.mode === 'mock' ? 15_000 : 60_000;
+  const res = await window.auraVoice.startCalibration({ durationMs, mode: isQuick ? 'quick' : 'full' });
   if (!res?.ok) return;
 
   state.calibrating = true;
+  if (el.calModalTitle) {
+    el.calModalTitle.textContent = isQuick
+      ? 'Quick 5-Second Lighting Tune'
+      : 'Calibrating Your Natural Baseline';
+  }
   el.calibrationModal.classList.remove('hidden');
   updateCalibrationProgressUi(res.progress);
   highlightActiveScanSlot();
@@ -1533,8 +1561,12 @@ function updateCalibrationProgressUi(progress) {
   if (!progress) return;
   el.calPromptText.textContent = progress.prompt;
   el.calProgressFill.style.transform = `scaleX(${clamp01(progress.progress)})`;
-  el.calStageBadge.textContent =
-    progress.stage === 'closed_eye'
+  const isQuick = progress.mode === 'quick';
+  el.calStageBadge.textContent = isQuick
+    ? progress.stage === 'closed_eye'
+      ? 'Quick Tune 2 / 2 · 2 firm closures'
+      : 'Quick Tune 1 / 2 · Eyes open'
+    : progress.stage === 'closed_eye'
       ? 'Stage 2 / 2 · Closed-eye calibration'
       : 'Stage 1 / 2 · Natural baseline';
   el.calRemainingText.textContent = `${progress.remainingSec}s remaining`;
@@ -1579,6 +1611,19 @@ window.auraVoice.onSignalState((sig) => {
   if (sig.blinkStats) {
     state.latestTelemetry.blinkRatePerMin = sig.blinkStats.blinkRatePerMin;
     state.latestTelemetry.avgBlinkDurationMs = sig.blinkStats.avgBlinkDurationMs;
+  }
+
+  // Update live diagnostics line on Bio-HUD (when open) and Settings modal (when open)
+  const settingsOpen = !el.settingsModal.classList.contains('hidden');
+  if (state.bioHudVisible || settingsOpen) {
+    const openStr = typeof sig.liveOpenEar === 'number' ? sig.liveOpenEar.toFixed(3) : '--';
+    const thrStr = typeof sig.closeThreshold === 'number' ? sig.closeThreshold.toFixed(3) : '--';
+    const diagStr = `Live EAR: ${earStr} · Open: ${openStr} · Close Thr: ${thrStr} · SDK Blink: ${sig.sdkBlinking ? 'ON' : 'OFF'} · Light: ${state.lastValidationCode}`;
+    if (diagStr !== state.lastDiagStr) {
+      state.lastDiagStr = diagStr;
+      if (el.hudDiagText) el.hudDiagText.textContent = diagStr;
+      if (el.settingsDiagText) el.settingsDiagText.textContent = diagStr;
+    }
   }
 
   // Skip Bio-HUD Canvas rendering & DOM writes when hidden (Focus View CPU savings)
@@ -1711,16 +1756,39 @@ window.auraVoice.onSessionStatus((status) => {
   }
   if (status.validation) {
     const v = status.validation;
+    state.lastValidationCode = v.ok ? 'kOk' : v.codeName || 'Waiting';
     el.validationText.textContent = v.ok ? 'kOk · Ready' : `${v.codeName}${v.hint ? ` — ${v.hint}` : ''}`;
     if (v.codeName === 'kTooDark' && !v.ok) {
       const now = Date.now();
       if (!state.tooDarkSinceMs) state.tooDarkSinceMs = now;
-      if (!state.fillLightEnabled && !state.lowLightDismissed && now - state.tooDarkSinceMs >= 3000) {
+      const darkDurationMs = now - state.tooDarkSinceMs;
+      const autoEnabled = state.settings?.autoFillLight !== false;
+
+      if (darkDurationMs >= 2500 && autoEnabled && state.fillLightLevel !== 'bright' && !state.autoFillTriggeredForDarkStreak) {
+        state.autoFillTriggeredForDarkStreak = true;
+        void setFillLightLevel('bright', false);
+        if (el.lowLightBannerText) {
+          el.lowLightBannerText.textContent =
+            'Low light detected — Bright Fill Light enabled automatically. Still dim? Run Quick Tune (5s) or press Enter (Single-Switch).';
+        }
+        el.lowLightBanner.classList.remove('hidden');
+      } else if (darkDurationMs >= 4500 && state.fillLightLevel === 'bright' && !state.lowLightDismissed) {
+        if (el.lowLightBannerText) {
+          el.lowLightBannerText.textContent =
+            'Room is too dark for the webcam even with Bright Fill Light (0 lux). Auto-scan stays active — press Enter (Single-Switch) or click to select.';
+        }
+        el.lowLightBanner.classList.remove('hidden');
+      } else if (darkDurationMs >= 2500 && !state.lowLightDismissed && state.fillLightLevel !== 'bright') {
+        if (el.lowLightBannerText) {
+          el.lowLightBannerText.textContent =
+            'Low light detected — enable Bright Fill Light, run Quick Tune (5s), or use Single-Switch (Enter).';
+        }
         el.lowLightBanner.classList.remove('hidden');
       }
     } else {
       state.tooDarkSinceMs = null;
       if (v.ok) {
+        state.autoFillTriggeredForDarkStreak = false;
         el.lowLightBanner.classList.add('hidden');
       }
     }
@@ -1790,8 +1858,9 @@ el.paceModeBtn.addEventListener('click', async () => {
   }
 });
 
-el.calibrateBtn.addEventListener('click', () => void startCalibrationFlow());
-el.settingsRecalibrateBtn.addEventListener('click', () => void startCalibrationFlow());
+el.calibrateBtn.addEventListener('click', () => void startCalibrationFlow('full'));
+if (el.settingsQuickTuneBtn) el.settingsQuickTuneBtn.addEventListener('click', () => void startCalibrationFlow('quick'));
+el.settingsRecalibrateBtn.addEventListener('click', () => void startCalibrationFlow('full'));
 el.calCancelBtn.addEventListener('click', async () => {
   await window.auraVoice.cancelCalibration();
   state.calibrating = false;
@@ -1858,22 +1927,40 @@ el.toggleHudBtn.addEventListener('click', async () => {
   await window.auraVoice.updateSettings({ bioHudVisible: state.bioHudVisible });
 });
 
-async function setFillLightEnabled(enabled, announce = true) {
-  state.fillLightEnabled = Boolean(enabled);
-  if (state.settings) state.settings.fillLightEnabled = state.fillLightEnabled;
+async function setFillLightLevel(level, announce = true) {
+  const normalized = ['off', 'soft', 'bright'].includes(level) ? level : 'off';
+  state.fillLightLevel = normalized;
+  if (state.settings) {
+    state.settings.fillLightLevel = normalized;
+    state.settings.fillLightEnabled = normalized !== 'off';
+  }
   applyAccessibilityTheme();
   if (state.bioHudVisible) bioHud.redraw();
-  await window.auraVoice.updateSettings({ fillLightEnabled: state.fillLightEnabled });
+  await window.auraVoice.updateSettings({ fillLightLevel: normalized, fillLightEnabled: normalized !== 'off' });
   if (announce) {
-    showToast(state.fillLightEnabled ? 'Screen Fill Light enabled' : 'Screen Fill Light off');
+    const labels = {
+      off: 'Screen Fill Light off',
+      soft: 'Screen Fill Light: Soft warm rim',
+      bright: 'Screen Fill Light: Bright Ring',
+    };
+    showToast(labels[normalized]);
   }
 }
 
-el.fillLightBtn.addEventListener('click', () => void setFillLightEnabled(!state.fillLightEnabled));
-el.lowLightFillBtn.addEventListener('click', () => void setFillLightEnabled(true));
+el.fillLightBtn.addEventListener('click', () => {
+  const next = state.fillLightLevel === 'off' ? 'soft' : state.fillLightLevel === 'soft' ? 'bright' : 'off';
+  void setFillLightLevel(next, true);
+});
+el.lowLightFillBtn.addEventListener('click', () => void setFillLightLevel('bright', true));
+if (el.lowLightQuickTuneBtn) {
+  el.lowLightQuickTuneBtn.addEventListener('click', () => {
+    el.lowLightBanner.classList.add('hidden');
+    void startCalibrationFlow('quick');
+  });
+}
 el.lowLightRecalBtn.addEventListener('click', () => {
   el.lowLightBanner.classList.add('hidden');
-  void startCalibrationFlow();
+  void startCalibrationFlow('full');
 });
 el.lowLightDismissBtn.addEventListener('click', () => {
   state.lowLightDismissed = true;
@@ -1990,9 +2077,22 @@ el.setSensitivitySelect.addEventListener('change', async () => {
   showToast(`Eye-closure sensitivity: ${labels[mode] || mode}`);
 });
 
-el.setFillLightToggle.addEventListener('change', () => {
-  void setFillLightEnabled(el.setFillLightToggle.checked, true);
-});
+if (el.setFillLightLevelSelect) {
+  el.setFillLightLevelSelect.addEventListener('change', () => {
+    void setFillLightLevel(el.setFillLightLevelSelect.value, true);
+  });
+}
+if (el.setAutoFillLightToggle) {
+  el.setAutoFillLightToggle.addEventListener('change', async () => {
+    state.settings.autoFillLight = el.setAutoFillLightToggle.checked;
+    await window.auraVoice.updateSettings({ autoFillLight: state.settings.autoFillLight });
+    showToast(
+      state.settings.autoFillLight
+        ? 'Auto Fill-Light enabled for low-light rooms'
+        : 'Auto Fill-Light disabled'
+    );
+  });
+}
 
 el.setSingleSwitchToggle.addEventListener('change', async () => {
   state.settings.singleSwitchEnabled = el.setSingleSwitchToggle.checked;
@@ -2096,7 +2196,7 @@ el.deleteDataBtn.addEventListener('click', async () => {
     state.settings = res.settings;
     state.paceMode = res.settings.paceMode || 'comfort';
     state.toneOverride = res.settings.toneOverride || 'auto';
-    state.fillLightEnabled = Boolean(res.settings.fillLightEnabled);
+    state.fillLightLevel = res.settings.fillLightLevel || 'off';
     state.recentPhrases = [];
     state.testSessions = [];
     state.lastSpoken = null;
@@ -2295,7 +2395,11 @@ async function bootstrap() {
   state.paceMode = info.settings?.paceMode || 'comfort';
   state.toneOverride = info.settings?.toneOverride || 'auto';
   state.bioHudVisible = Boolean(info.settings?.bioHudVisible);
-  state.fillLightEnabled = Boolean(info.settings?.fillLightEnabled);
+  state.fillLightLevel = ['off', 'soft', 'bright'].includes(info.settings?.fillLightLevel)
+    ? info.settings.fillLightLevel
+    : info.settings?.fillLightEnabled
+      ? 'soft'
+      : 'off';
   state.recentPhrases = info.recentPhrases || [];
   state.testSessions = info.testSessions || [];
   el.consentMetricsMode.value = info.settings?.metricsMode === 'all' ? 'all' : 'face';

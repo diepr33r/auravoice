@@ -158,9 +158,9 @@
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Bio-HUD</span>
         </button>
-        <button id="fillLightBtn" class="btn btn-outline" aria-pressed="false" title="Toggle soft warm-white Screen Fill Light rim for dim rooms">
+        <button id="fillLightBtn" class="btn btn-outline" aria-pressed="false" title="Cycle Screen Fill Light: Off → Soft → Bright Ring">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"/></svg>
-          <span>Fill Light</span>
+          <span id="fillLightBtnLabel">Fill Light</span>
         </button>
         <button id="guideBtn" class="btn btn-outline" title="Open 4-step Quick Guide for users and caregivers">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -288,15 +288,16 @@
       </div>
     </section>
 
-    <!-- SMART LOW-LIGHT SUGGESTION BANNER (SHOWN ONLY AFTER >3s CONTINUOUS kTooDark) -->
+    <!-- SMART LOW-LIGHT SUGGESTION BANNER (SHOWN ON CONTINUOUS kTooDark) -->
     <div id="lowLightBanner" class="low-light-banner hidden" role="status" aria-live="polite" aria-atomic="true">
       <div class="low-light-left">
         <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"/></svg>
-        <span>Low light detected — enable Screen Fill Light, switch to Low-Light EAR, or use Single-Switch (<kbd>Enter</kbd>).</span>
+        <span id="lowLightBannerText">Low light detected — enable Bright Fill Light, run Quick Tune (5s), or use Single-Switch (<kbd>Enter</kbd>).</span>
       </div>
       <div class="low-light-actions">
-        <button id="lowLightFillBtn" class="btn btn-primary btn-xs">Enable Fill Light</button>
-        <button id="lowLightRecalBtn" class="btn btn-outline btn-xs">Recalibrate for current light</button>
+        <button id="lowLightFillBtn" class="btn btn-primary btn-xs">Bright Fill Light</button>
+        <button id="lowLightQuickTuneBtn" class="btn btn-secondary btn-xs">Quick Tune (5s)</button>
+        <button id="lowLightRecalBtn" class="btn btn-outline btn-xs">Full 60s</button>
         <button id="lowLightDismissBtn" class="btn btn-outline btn-xs">Dismiss</button>
       </div>
     </div>
@@ -377,6 +378,10 @@
             <span id="hudBreathMeta" class="chart-meta">upperTrace</span>
           </div>
           <canvas id="breathingCanvas" width="286" height="68" role="img" aria-label="Breathing waveform currently in face-only mode"></canvas>
+        </div>
+
+        <div id="hudDiagText" class="hud-diag-line">
+          Live EAR: -- · Open: -- · Close Thr: -- · SDK Blink: OFF · Light: Waiting
         </div>
 
         <div id="hudBaselineText" class="hud-baseline-note">
@@ -631,9 +636,17 @@
               <input type="checkbox" id="setHighContrastToggle" />
               <span><strong>High Contrast Mode (WCAG AAA)</strong> — Pure black &amp; crisp borders</span>
             </label>
+            <label class="setting-field">
+              <span>Screen Fill Light (screen-as-ring-light)</span>
+              <select id="setFillLightLevelSelect">
+                <option value="off">Off (standard dark background)</option>
+                <option value="soft">Soft (32px warm-white rim)</option>
+                <option value="bright">Bright Ring (52px white illumination)</option>
+              </select>
+            </label>
             <label class="setting-toggle">
-              <input type="checkbox" id="setFillLightToggle" />
-              <span><strong>Screen Fill Light</strong> — Warm-white ambient border for dim rooms</span>
+              <input type="checkbox" id="setAutoFillLightToggle" checked />
+              <span><strong>Auto Fill-Light in low light</strong> — Boost to Bright Ring after 2.5s of <code>kTooDark</code></span>
             </label>
             <label class="setting-toggle">
               <input type="checkbox" id="setSingleSwitchToggle" checked />
@@ -654,6 +667,10 @@
 
             <h3 style="margin-top: 12px;">Calibration &amp; Privacy</h3>
             <div class="settings-action-row">
+              <button id="settingsQuickTuneBtn" class="btn btn-secondary btn-sm">
+                <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                <span>Quick Tune (5s)</span>
+              </button>
               <button id="settingsRecalibrateBtn" class="btn btn-primary btn-sm">
                 <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
                 <span>Recalibrate (F2)</span>
@@ -662,6 +679,9 @@
                 <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
                 <span>Delete All Data (F6)</span>
               </button>
+            </div>
+            <div id="settingsDiagText" class="hud-diag-line" style="margin-top: 8px;">
+              Live EAR: -- · Open: -- · Close Thr: -- · SDK Blink: OFF · Light: Waiting
             </div>
             <p class="micro-note">
               Delete All Data permanently removes all local logs, personal baselines, Test Mode sessions, custom board edits, and CSV exports.

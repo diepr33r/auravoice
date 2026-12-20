@@ -23,8 +23,8 @@ Real-world AAC users are not always in evenly lit offices. AuraVoice degrades gr
 | Tier | Room Lighting | Active Mechanisms | Input Trigger Logged |
 | :--- | :--- | :--- | :--- |
 | **Tier 1 — Normal Light** | Well-lit indoor room (`kOk`) | Standard or F2-calibrated EAR (`0.110 / 0.140`) + `Auto-Adaptive` tracking; full Comfort Pace | `trigger: 'long_blink'` |
-| **Tier 2 — Dim Room / Dusk** | Low ambient light (`kTooDark` or compressed open EAR `< 0.200`) | 1-click **Screen Fill Light** (warm-white `#f4efe6` ambient rim illuminates face without glare) + **Auto-Adaptive** / **Low-Light (`0.125 / 0.150`)** EAR sensitivity + smart suggestion after `> 3s` continuous `kTooDark` | `trigger: 'long_blink'` |
-| **Tier 3 — Zero Light (0 lux)** | Pitch dark or camera unavailable (`kTooDark` / `kNoFaceFound`) | **Single-Switch Fallback (`Enter`)** — works with keyboard or USB 1-button AAC switches on both 3×3 Grid and F8 Spelling Board while preserving scan pace | `trigger: 'single_switch'` (strictly isolated from `long_blink` logs) |
+| **Tier 2 — Dim Room / Dusk** | Low ambient light (`kTooDark` or compressed open EAR `< 0.200`) | 2-level **Screen Fill Light** (`Soft` 32px `#f4efe6` rim / `Bright Ring` 52px `#ffffff` illumination, optional auto-boost after `2.5s` of `kTooDark`) + **Relative-EAR & Presage `sdk.face.blinking` fusion** (`auto_adaptive` rolling `p75` open-eye envelope breaks `< 0.165` EAR deadlock) + **Quick Tune (5s)** 2-closure lighting calibration | `trigger: 'long_blink'` |
+| **Tier 3 — Zero Light (0 lux)** | Pitch dark or camera unavailable (`kTooDark` / `kNoFaceFound`) | **Single-Switch Fallback (`Enter`)** — honest 0-lux notice after `4.5s` even with Bright Ring active; works with keyboard or USB 1-button AAC switches on both 3×3 Grid and F8 Spelling Board while preserving scan pace | `trigger: 'single_switch'` (strictly isolated from `long_blink` logs) |
 
 ## Ergonomic Bounds & Non-Medical Scope
 

@@ -509,7 +509,7 @@ export async function runReplayAblation(filePath, { baselinePath = null, baseSel
       if (snap.pulse.ready) pulseReadyFrames += 1;
       if (snap.hrv.ready) hrvReadyFrames += 1;
 
-      const det = detector.update(f.ear, ts);
+      const det = detector.update(f.ear, ts, { sdkBlinking: Boolean(f.sdkBlinking) });
       if (det.event?.type === 'short_blink') {
         shortBlinks += 1;
         blinkStats.recordNaturalBlink(det.event.durationMs, ts);

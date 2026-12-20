@@ -13,6 +13,7 @@ import {
   EAR_SENSITIVITY_MODES,
   LongBlinkDetector,
 } from '../src/detectors/longBlink.js';
+import { CalibrationSession } from '../src/pace/calibration.js';
 import { loadRecordingFrames } from '../src/signals/replayer.js';
 import { DEFAULT_SETTINGS, LocalStore } from '../src/storage/localStore.js';
 
@@ -261,7 +262,7 @@ test('Regression on real Phase 0 recordings (if present locally): >= 18/20 TP an
       const dTp = new LongBlinkDetector({ minSelectMs, sensitivityMode: mode });
       let tp = 0;
       for (const f of tpFrames) {
-        if (dTp.update(f.ear, f.timestampMs).event?.type === 'select') tp += 1;
+        if (dTp.update(f.ear, f.timestampMs, { sdkBlinking: Boolean(f.sdkBlinking) }).event?.type === 'select') tp += 1;
       }
       assert.ok(
         tp >= 18,
@@ -271,7 +272,7 @@ test('Regression on real Phase 0 recordings (if present locally): >= 18/20 TP an
       const dFp = new LongBlinkDetector({ minSelectMs, sensitivityMode: mode });
       let fp = 0;
       for (const f of fullNaturalFrames) {
-        if (dFp.update(f.ear, f.timestampMs).event?.type === 'select') fp += 1;
+        if (dFp.update(f.ear, f.timestampMs, { sdkBlinking: Boolean(f.sdkBlinking) }).event?.type === 'select') fp += 1;
       }
       assert.ok(
         fp <= 1,
@@ -480,4 +481,86 @@ test('LongBlinkDetector resets cleanly when sustained null EAR packets exceed ma
   const reopen = det.update(0.24, t);
   assert.equal(reopen.event, null);
   assert.equal(reopen.closed, false);
+});
+
+test('LongBlinkDetector breaks _liveOpenEar deadlock in dim room (open 0.145 -> closed 0.105) and fuses sdkBlinking', () => {
+  // 1. Severely dim room: open EAR = 0.145, closed EAR = 0.105 (previously deadlocked at _liveOpenEar = null)
+  const dimDet = new LongBlinkDetector({
+    sensitivityMode: EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE,
+    minSelectMs: 700,
+  });
+  let t = 1000;
+  for (let i = 0; i < 65; i += 1) {
+    dimDet.update(0.145, t, { sdkBlinking: false });
+    t += 33;
+  }
+  const eff = dimDet.getEffectiveThresholds();
+  assert.ok(eff.liveOpenEar !== null && eff.liveOpenEar >= 0.140 && eff.liveOpenEar <= 0.150, `Expected liveOpenEar ~0.145, got ${eff.liveOpenEar}`);
+  assert.ok(eff.openThreshold - eff.closeThreshold >= 0.022, 'Hysteresis must be >= 0.022');
+  assert.ok(eff.closeThreshold >= 0.105, `Expected relative closeThreshold to catch 0.105, got ${eff.closeThreshold}`);
+
+  let dimSelects = 0;
+  for (let i = 0; i < 25; i += 1) {
+    dimDet.update(0.105, t, { sdkBlinking: false });
+    t += 33;
+  }
+  for (let i = 0; i < 8; i += 1) {
+    if (dimDet.update(0.145, t, { sdkBlinking: false }).event?.type === 'select') dimSelects += 1;
+    t += 33;
+  }
+  assert.equal(dimSelects, 1, 'Relative-EAR auto_adaptive must select 0.145 -> 0.105 in dim room');
+
+  // 2. Compressed EAR (0.195 -> 0.135) assisted by Presage sdk.face.blinking === true
+  const fusionDet = new LongBlinkDetector({
+    sensitivityMode: EAR_SENSITIVITY_MODES.AUTO_ADAPTIVE,
+    minSelectMs: 700,
+  });
+  t = 1000;
+  for (let i = 0; i < 65; i += 1) {
+    fusionDet.update(0.195, t, { sdkBlinking: false });
+    t += 33;
+  }
+  let noAssistSelects = 0;
+  for (let i = 0; i < 25; i += 1) {
+    fusionDet.update(0.135, t, { sdkBlinking: false });
+    t += 33;
+  }
+  for (let i = 0; i < 8; i += 1) {
+    if (fusionDet.update(0.195, t, { sdkBlinking: false }).event?.type === 'select') noAssistSelects += 1;
+    t += 33;
+  }
+  assert.equal(noAssistSelects, 0, 'Without sdkBlinking, 0.135 above closeThreshold should stay conservative');
+
+  t += 800;
+  let assistSelects = 0;
+  for (let i = 0; i < 25; i += 1) {
+    const snap = fusionDet.update(0.135, t, { sdkBlinking: true });
+    if (i >= 2) assert.equal(snap.sdkAssistActive, true);
+    t += 33;
+  }
+  for (let i = 0; i < 8; i += 1) {
+    if (fusionDet.update(0.195, t, { sdkBlinking: false }).event?.type === 'select') assistSelects += 1;
+    t += 33;
+  }
+  assert.equal(assistSelects, 1, 'SDK Blinking Assist must detect compressed 0.195 -> 0.135 closure');
+});
+
+test('CalibrationSession Quick 5s Lighting Tune derives valid thresholds with >= 0.022 hysteresis in dim light', () => {
+  const cal = new CalibrationSession();
+  cal.start(5000, 1000, { mode: 'quick' });
+
+  let result = null;
+  for (let t = 1000; t <= 6100; t += 100) {
+    const inStage2 = t >= 3000;
+    const ear = inStage2 && t >= 3500 && t <= 4400 ? 0.095 : 0.145;
+    const step = cal.ingestFrame({ ear, sdkBlinking: ear < 0.11 }, t);
+    if (step.completed) result = step.result;
+  }
+
+  assert.ok(result !== null);
+  assert.equal(result.mode, 'quick');
+  assert.equal(result.durationSec, 5);
+  assert.equal(result.usedPersonalizedEar, true);
+  assert.ok(result.openThreshold - result.closeThreshold >= 0.022, 'Quick Tune must maintain >= 0.022 hysteresis');
+  assert.ok(result.closeThreshold > 0.095 && result.openThreshold < 0.145);
 });

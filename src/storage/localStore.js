@@ -24,6 +24,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   toneOverride: 'auto',  // 'auto' | 'warm' | 'curious' | 'calm'
   bioHudVisible: false,  // Default Focus View: hide peripheral waveforms until toggled on
   fillLightEnabled: false,
+  fillLightLevel: 'off', // 'off' | 'soft' | 'bright'
+  autoFillLight: true,
   earSensitivity: 'auto_adaptive', // 'standard' | 'low_light' | 'auto_adaptive'
   singleSwitchEnabled: true,
   highContrast: false,
@@ -65,9 +67,17 @@ export class LocalStore {
         };
       }
       const raw = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8'));
+      const rawLevel = ['off', 'soft', 'bright'].includes(raw.fillLightLevel)
+        ? raw.fillLightLevel
+        : raw.fillLightEnabled
+          ? 'soft'
+          : 'off';
       return {
         ...DEFAULT_SETTINGS,
         ...raw,
+        fillLightLevel: rawLevel,
+        fillLightEnabled: rawLevel !== 'off',
+        autoFillLight: raw.autoFillLight !== false,
         detector: {
           ...DEFAULT_SETTINGS.detector,
           ...(raw.detector || {}),
@@ -97,6 +107,12 @@ export class LocalStore {
       customBoardTiles:
         patch.customBoardTiles !== undefined ? patch.customBoardTiles : current.customBoardTiles,
     };
+    if (patch.fillLightLevel && ['off', 'soft', 'bright'].includes(patch.fillLightLevel)) {
+      merged.fillLightLevel = patch.fillLightLevel;
+      merged.fillLightEnabled = patch.fillLightLevel !== 'off';
+    } else if (patch.fillLightEnabled !== undefined && patch.fillLightLevel === undefined) {
+      merged.fillLightLevel = patch.fillLightEnabled ? (current.fillLightLevel === 'bright' ? 'bright' : 'soft') : 'off';
+    }
     const serialized = `${JSON.stringify(merged, null, 2)}\n`;
     fs.writeFileSync(this.settingsPath, serialized, 'utf8');
     if (this._statsCache) {
