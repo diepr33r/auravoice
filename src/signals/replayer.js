@@ -48,11 +48,6 @@ export async function loadRecordingFrames(filePath) {
 
   let latestSdkBlink = false;
   let latestSdkTalk = false;
-  let latestExpressions = null;
-  let latestBreathingTrace = null;
-  let latestBreathingRate = null;
-  let latestPulseRate = null;
-  let latestHrv = null;
 
   for await (const line of rl) {
     if (!line.trim()) continue;
@@ -86,17 +81,35 @@ export async function loadRecordingFrames(filePath) {
 
     if (rec.type !== 'metrics') continue;
 
+    // Only attach fresh samples that actually arrived in THIS metrics packet
+    // (never cache/duplicate vitals across subsequent 30 Hz frames, matching SmartSpectraAdapter).
+    let packetExpressions = null;
+    let packetBreathingTrace = null;
+    let packetBreathingRate = null;
+    let packetPulseRate = null;
+    let packetHrv = null;
+    let packetMetricTsMs = null;
+
+    const recordMetricTs = (rawTs) => {
+      if (typeof rawTs === 'number' && rawTs > 0) {
+        const ms = rawTs / 1000;
+        if (packetMetricTsMs === null || ms > packetMetricTsMs) packetMetricTsMs = ms;
+      }
+    };
+
     if (rec.breathing) {
       if (Array.isArray(rec.breathing.upperTrace) && rec.breathing.upperTrace.length > 0) {
         const t = rec.breathing.upperTrace[rec.breathing.upperTrace.length - 1];
-        latestBreathingTrace = {
+        recordMetricTs(t.timestamp);
+        packetBreathingTrace = {
           value: Number(t.value ?? 0),
           stable: Boolean(t.stable),
         };
       }
       if (Array.isArray(rec.breathing.rate) && rec.breathing.rate.length > 0) {
         const r = rec.breathing.rate[rec.breathing.rate.length - 1];
-        latestBreathingRate = {
+        recordMetricTs(r.timestamp);
+        packetBreathingRate = {
           value: Number(r.value ?? 0),
           stable: Boolean(r.stable),
           confidence: Number(r.confidence ?? 0),
@@ -107,7 +120,8 @@ export async function loadRecordingFrames(filePath) {
     if (rec.cardio) {
       if (Array.isArray(rec.cardio.pulseRate) && rec.cardio.pulseRate.length > 0) {
         const p = rec.cardio.pulseRate[rec.cardio.pulseRate.length - 1];
-        latestPulseRate = {
+        recordMetricTs(p.timestamp);
+        packetPulseRate = {
           value: Number(p.value ?? 0),
           stable: Boolean(p.stable),
           confidence: Number(p.confidence ?? 0),
@@ -115,7 +129,8 @@ export async function loadRecordingFrames(filePath) {
       }
       if (Array.isArray(rec.cardio.hrv) && rec.cardio.hrv.length > 0) {
         const h = rec.cardio.hrv[rec.cardio.hrv.length - 1];
-        latestHrv = {
+        recordMetricTs(h.timestamp);
+        packetHrv = {
           rmssd: Number(h.rmssd ?? h.value ?? 0),
           stable: Boolean(h.stable),
           confidence: Number(h.confidence ?? 0),
@@ -123,24 +138,26 @@ export async function loadRecordingFrames(filePath) {
       }
     }
 
-    if (!rec.face) continue;
-
-    if (Array.isArray(rec.face.blinking) && rec.face.blinking.length > 0) {
-      latestSdkBlink = Boolean(rec.face.blinking[rec.face.blinking.length - 1].detected);
-    }
-    if (Array.isArray(rec.face.talking) && rec.face.talking.length > 0) {
-      latestSdkTalk = Boolean(rec.face.talking[rec.face.talking.length - 1].detected);
-    }
-    if (Array.isArray(rec.face.expression) && rec.face.expression.length > 0) {
-      const ex = rec.face.expression[rec.face.expression.length - 1];
-      const scores = {};
-      for (const s of ex.scores || []) {
-        scores[s.name || `TYPE_${s.type}`] = Number(s.confidence ?? 0);
+    if (rec.face) {
+      if (Array.isArray(rec.face.blinking) && rec.face.blinking.length > 0) {
+        latestSdkBlink = Boolean(rec.face.blinking[rec.face.blinking.length - 1].detected);
       }
-      latestExpressions = { stable: Boolean(ex.stable), scores };
+      if (Array.isArray(rec.face.talking) && rec.face.talking.length > 0) {
+        latestSdkTalk = Boolean(rec.face.talking[rec.face.talking.length - 1].detected);
+      }
+      if (Array.isArray(rec.face.expression) && rec.face.expression.length > 0) {
+        const ex = rec.face.expression[rec.face.expression.length - 1];
+        recordMetricTs(ex.timestamp);
+        const scores = {};
+        for (const s of ex.scores || []) {
+          scores[s.name || `TYPE_${s.type}`] = Number(s.confidence ?? 0);
+        }
+        packetExpressions = { stable: Boolean(ex.stable), scores };
+      }
     }
 
-    if (Array.isArray(rec.face.landmarks)) {
+    const validLandmarks = [];
+    if (Array.isArray(rec.face?.landmarks)) {
       for (const lm of rec.face.landmarks) {
         const pts = lm.value || [];
         const openness = computeEyeOpenness(pts);
@@ -149,6 +166,14 @@ export async function loadRecordingFrames(filePath) {
           typeof lm.timestamp === 'number' && lm.timestamp > 0
             ? lm.timestamp / 1000
             : rec.wallTimeMs;
+        validLandmarks.push({ lm, pts, openness, tsMs });
+      }
+    }
+
+    if (validLandmarks.length > 0) {
+      for (let i = 0; i < validLandmarks.length; i += 1) {
+        const { lm, pts, openness, tsMs } = validLandmarks[i];
+        const isLastInPacket = i === validLandmarks.length - 1;
         frames.push({
           source: 'replay',
           timestampMs: tsMs,
@@ -159,11 +184,37 @@ export async function loadRecordingFrames(filePath) {
           landmarksStable: Boolean(lm.stable),
           sdkBlinking: latestSdkBlink,
           sdkTalking: latestSdkTalk,
-          expressions: latestExpressions,
-          breathingTrace: latestBreathingTrace,
-          breathingRate: latestBreathingRate,
-          pulseRate: latestPulseRate,
-          hrv: latestHrv,
+          expressions: isLastInPacket ? packetExpressions : null,
+          breathingTrace: isLastInPacket ? packetBreathingTrace : null,
+          breathingRate: isLastInPacket ? packetBreathingRate : null,
+          pulseRate: isLastInPacket ? packetPulseRate : null,
+          hrv: isLastInPacket ? packetHrv : null,
+        });
+      }
+    } else if (
+      packetExpressions ||
+      packetBreathingTrace ||
+      packetBreathingRate ||
+      packetPulseRate ||
+      packetHrv
+    ) {
+      const tsMs = packetMetricTsMs ?? rec.wallTimeMs;
+      if (typeof tsMs === 'number' && Number.isFinite(tsMs)) {
+        frames.push({
+          source: 'replay',
+          timestampMs: tsMs,
+          ear: null,
+          leftEar: null,
+          rightEar: null,
+          landmarksCount: 0,
+          landmarksStable: false,
+          sdkBlinking: latestSdkBlink,
+          sdkTalking: latestSdkTalk,
+          expressions: packetExpressions,
+          breathingTrace: packetBreathingTrace,
+          breathingRate: packetBreathingRate,
+          pulseRate: packetPulseRate,
+          hrv: packetHrv,
         });
       }
     }

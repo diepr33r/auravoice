@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadRecordingFrames } from '../src/signals/replayer.js';
-import { LongBlinkDetector } from '../src/detectors/longBlink.js';
+import { LongBlinkDetector, DEFAULT_LONG_BLINK_CONFIG } from '../src/detectors/longBlink.js';
 import { ReadinessTracker } from '../src/detectors/readinessTracker.js';
 import { BlinkStatsTracker } from '../src/detectors/blinkStats.js';
 import { BreathingIrregularityDetector } from '../src/detectors/breathingIrregularity.js';
@@ -25,6 +25,7 @@ function parseArgs(argv) {
     inputs: [],
     replayAblation: null,
     baselinePath: null,
+    baseSelectMs: DEFAULT_LONG_BLINK_CONFIG.minSelectMs,
     outSvg: path.resolve('docs', 'charts', 'ab-results.svg'),
     outMd: null,
     help: false,
@@ -42,6 +43,11 @@ function parseArgs(argv) {
       opts.replayAblation = path.resolve(argv[++i]);
     } else if (arg === '--baseline' && argv[i + 1]) {
       opts.baselinePath = path.resolve(argv[++i]);
+    } else if (arg === '--base-select-ms' && argv[i + 1]) {
+      const parsed = Number(argv[++i]);
+      if (Number.isFinite(parsed) && parsed >= 400 && parsed <= 1200) {
+        opts.baseSelectMs = Math.round(parsed);
+      }
     } else if (!arg.startsWith('-')) {
       opts.inputs.push(path.resolve(arg));
     }
@@ -65,6 +71,7 @@ Options:
                                   side-by-side on a recorded numeric JSONL file
   --baseline <settings.json>      Optional baseline JSON (default: auto-loads data/settings.json
                                   if present, otherwise falls back to Phase 0 defaults)
+  --base-select-ms <ms>           Base minSelectMs for replay ablation (default: ${DEFAULT_LONG_BLINK_CONFIG.minSelectMs})
   --out-svg <path>                Output SVG chart path (default: docs/charts/ab-results.svg)
   --out-md <path>                 Optional Markdown report output path
   -h, --help                      Show this help
@@ -383,7 +390,7 @@ export function formatMarkdownSummary(summary) {
   lines.push('### Honest Limitations');
   lines.push('- **N=1 author self-benchmark:** Not evaluated with clinical AAC users; real-world eyelid biomechanics, endurance, and motor patterns vary widely.');
   lines.push('- **Eyelid & optical constraints:** Long-blink input is unsuitable for users with severe ptosis or involuntary blepharospasm; heavy glasses glare or poor lighting can degrade EAR stability.');
-  lines.push('- **Dual-role blink loop:** Blink timing serves as both input trigger and primary fast pacing proxy, so Comfort Pace is capped conservatively (`minSelectMs <= 800ms`) and relies primarily on easing `scanIntervalMs`.');
+  lines.push('- **Dual-role blink loop:** Blink timing serves as both input trigger and primary fast pacing proxy, so Comfort Pace is capped conservatively (`minSelectMs <= 850ms` at `700ms` default; `<= 800ms` at `600ms` Phase 4 base) and relies primarily on easing `scanIntervalMs`.');
   lines.push('- **Non-medical scope:** Everyday communication aid only — not a medical, diagnostic, or emergency device.');
 
   return `${lines.join('\n')}\n`;
@@ -425,18 +432,22 @@ function loadAblationBaseline(baselinePath = null) {
  * Run a deterministic side-by-side ablation simulation of ComfortPaceEngine
  * (`metricsMode = 'face'` vs `metricsMode = 'all'`) on the exact same recorded JSONL file.
  */
-export async function runReplayAblation(filePath, { baselinePath = null } = {}) {
+export async function runReplayAblation(filePath, { baselinePath = null, baseSelectMs = DEFAULT_LONG_BLINK_CONFIG.minSelectMs } = {}) {
   const frames = await loadRecordingFrames(filePath);
   if (frames.length === 0) {
     throw new Error(`No valid signal frames found in ${path.basename(filePath)}`);
   }
 
   const baseline = loadAblationBaseline(baselinePath);
+  const resolvedBaseSelectMs = Number.isFinite(Number(baseSelectMs))
+    ? Math.min(1200, Math.max(400, Math.round(Number(baseSelectMs))))
+    : DEFAULT_LONG_BLINK_CONFIG.minSelectMs;
 
   const simulateArm = (metricsMode) => {
     const detector = new LongBlinkDetector({
       closeThreshold: baseline.closeThreshold,
       openThreshold: baseline.openThreshold,
+      minSelectMs: resolvedBaseSelectMs,
     });
     const readiness = new ReadinessTracker({ metricsMode });
     const blinkStats = new BlinkStatsTracker({
@@ -448,7 +459,11 @@ export async function runReplayAblation(filePath, { baselinePath = null } = {}) 
     const breathingDet = new BreathingIrregularityDetector({
       baselineAmplitude: baseline.baselineBreathingAmplitude,
     });
-    const pace = new ComfortPaceEngine({ mode: 'comfort', baseScanIntervalMs: 1600, baseMinSelectMs: 600 });
+    const pace = new ComfortPaceEngine({
+      mode: 'comfort',
+      baseScanIntervalMs: 1600,
+      baseMinSelectMs: resolvedBaseSelectMs,
+    });
     if (baseline.sessionVitalsAnchor) {
       pace.setSessionStartVitals(baseline.sessionVitalsAnchor);
     }
@@ -517,8 +532,8 @@ export async function runReplayAblation(filePath, { baselinePath = null } = {}) 
       longSelects,
       avgScanMs: evalCount ? Math.round(mean(scans)) : 1600,
       maxScanMs: evalCount ? Math.max(...scans) : 1600,
-      avgSelectMs: evalCount ? Math.round(mean(selects)) : 600,
-      maxSelectMs: evalCount ? Math.max(...selects) : 600,
+      avgSelectMs: evalCount ? Math.round(mean(selects)) : resolvedBaseSelectMs,
+      maxSelectMs: evalCount ? Math.max(...selects) : resolvedBaseSelectMs,
       adjustedRatePct: evalCount ? Number(((adjustedCount / evalCount) * 100).toFixed(1)) : 0,
       breathingReadyPct: Number(((breathingReadyFrames / frames.length) * 100).toFixed(1)),
       pulseReadyPct: Number(((pulseReadyFrames / frames.length) * 100).toFixed(1)),
@@ -529,6 +544,7 @@ export async function runReplayAblation(filePath, { baselinePath = null } = {}) 
 
   return {
     fileName: path.basename(filePath),
+    baseSelectMs: resolvedBaseSelectMs,
     baseline,
     faceOnly: simulateArm('face'),
     fullVitals: simulateArm('all'),
@@ -539,9 +555,10 @@ export function formatReplayAblationMarkdown(res) {
   const f = res.faceOnly;
   const a = res.fullVitals;
   const b = res.baseline;
+  const baseSelectMs = res.baseSelectMs ?? DEFAULT_LONG_BLINK_CONFIG.minSelectMs;
   const baselineDesc = b
-    ? `${b.source} (close ${b.closeThreshold.toFixed(3)} / open ${b.openThreshold.toFixed(3)} · ${b.baselineBlinkRatePerMin}/m · ${b.baselineBlinkDurationMs}ms)`
-    : 'Phase 0 default';
+    ? `${b.source} (close ${b.closeThreshold.toFixed(3)} / open ${b.openThreshold.toFixed(3)} · base hold ${baseSelectMs}ms · ${b.baselineBlinkRatePerMin}/m · ${b.baselineBlinkDurationMs}ms)`
+    : `Phase 0 default (base hold ${baseSelectMs}ms)`;
   const lines = [
     `## Replay Ablation Report: Face-Only vs Full Presage Vitals`,
     `- **Recording:** \`${res.fileName}\` (${f.frameCount} numeric frames · ${f.durationSec}s · ${f.shortBlinks} natural blinks · ${f.longSelects} deliberate long blinks)`,
@@ -549,7 +566,7 @@ export function formatReplayAblationMarkdown(res) {
     '',
     '| Arm | Avg Scan (ms) | Peak Scan (ms) | Avg Hold (ms) | Peak Hold (ms) | Pace Adj. Rate | Breathing READY | Pulse READY | HRV READY | Vitals Active in Pacing |',
     '| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |',
-    `| Fixed Pace (Control) | 1600 | 1600 | 600 | 600 | 0.0% | n/a | n/a | n/a | 0.0% |`,
+    `| Fixed Pace (Control) | 1600 | 1600 | ${baseSelectMs} | ${baseSelectMs} | 0.0% | n/a | n/a | n/a | 0.0% |`,
     `| Comfort Pace — Face-Only | ${f.avgScanMs} | ${f.maxScanMs} | ${f.avgSelectMs} | ${f.maxSelectMs} | ${f.adjustedRatePct}% | ${f.breathingReadyPct}% | ${f.pulseReadyPct}% | ${f.hrvReadyPct}% | ${f.vitalsActiveEvalPct}% |`,
     `| Comfort Pace — Full Presage Vitals | ${a.avgScanMs} | ${a.maxScanMs} | ${a.avgSelectMs} | ${a.maxSelectMs} | ${a.adjustedRatePct}% | ${a.breathingReadyPct}% | ${a.pulseReadyPct}% | ${a.hrvReadyPct}% | ${a.vitalsActiveEvalPct}% |`,
     '',
@@ -738,6 +755,7 @@ async function main() {
     }
     const ablationRes = await runReplayAblation(opts.replayAblation, {
       baselinePath: opts.baselinePath,
+      baseSelectMs: opts.baseSelectMs,
     });
     const md = formatReplayAblationMarkdown(ablationRes);
     console.log(md);

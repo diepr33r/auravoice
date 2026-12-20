@@ -47,6 +47,7 @@ let blinkConsentArmed = false;
 let lastFramePushMs = 0;
 let lastPaceEvalMs = 0;
 let lastCalibrationPushMs = 0;
+let lastSignalTsMs = null;
 let prevEyeClosed = false;
 let lastValidationSentCode = null;
 let lastValidationSentMs = 0;
@@ -54,6 +55,10 @@ let hardLossSinceMs = null;
 let hardLossResetSent = false;
 let hardLossTimer = null;
 let earStallTimer = null;
+
+function currentSignalNowMs() {
+  return lastSignalTsMs ?? Date.now();
+}
 
 function clearEarStallTimer() {
   if (earStallTimer) {
@@ -122,6 +127,7 @@ function resetSignalPipeline(metricsMode = 'face') {
   activeMetricsMode = metricsMode;
   prevEyeClosed = false;
   lastPaceEvalMs = 0;
+  lastSignalTsMs = null;
   lastValidationSentCode = null;
   lastValidationSentMs = 0;
   hardLossSinceMs = null;
@@ -175,7 +181,7 @@ async function stopActiveSource() {
   });
 }
 
-function evaluateComfortPaceNow(nowMs = Date.now()) {
+function evaluateComfortPaceNow(nowMs = currentSignalNowMs()) {
   const readiness = readinessTracker.getSnapshot(nowMs);
   const stats = blinkStats.getStats(nowMs);
   const brMetrics = breathingDetector.getMetrics(nowMs);
@@ -261,7 +267,7 @@ function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = f
   const triggerEarStallReset = () => {
     earStallTimer = null;
     if (activeSource !== source) return;
-    emitIdleSignalState(Date.now());
+    emitIdleSignalState(currentSignalNowMs());
   };
 
   source.on('validation', (validationPayload) => {
@@ -283,7 +289,7 @@ function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = f
         hardLossTimer = setTimeout(() => {
           hardLossTimer = null;
           if (hardLossSinceMs !== null && !hardLossResetSent) {
-            triggerHardLossReset(Date.now());
+            triggerHardLossReset(currentSignalNowMs());
           }
         }, HARD_LOSS_RESET_MS + 10);
       }
@@ -347,6 +353,7 @@ function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = f
 
   source.on('frame', (frame) => {
     const tsMs = frame.timestampMs || Date.now();
+    lastSignalTsMs = tsMs;
     if (recorder.isRecording) {
       recorder.recordFrame({ ...frame, metricsMode: activeMetricsMode });
     }
@@ -382,7 +389,7 @@ function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = f
       if (det.event?.type === 'short_blink') {
         calibration.recordNaturalBlink(det.event.durationMs, tsMs);
       }
-      const calStep = calibration.ingestFrame(frame, Date.now());
+      const calStep = calibration.ingestFrame(frame, tsMs);
       const nowWall = Date.now();
       if (calStep.completed && calStep.result) {
         const res = calStep.result;
@@ -394,6 +401,7 @@ function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = f
           },
         });
         applyBaselineToModules(res);
+        const evalOut = evaluateComfortPaceNow(tsMs);
         store.appendEvent({
           type: 'calibration_completed',
           durationSec: res.durationSec,
@@ -409,6 +417,7 @@ function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = f
           progress: calStep.progress,
           result: res,
           settings: currentSettings,
+          comfortPace: evalOut.pace,
           storageStats: store.getStats(),
         });
       } else if (nowWall - lastCalibrationPushMs >= 150) {
@@ -716,7 +725,7 @@ function registerIpcHandlers() {
         : activeMode === 'mock'
           ? 15_000
           : 60_000;
-    const progress = calibration.start(targetMs, Date.now());
+    const progress = calibration.start(targetMs, currentSignalNowMs());
     detector.reset();
     store.appendEvent({ type: 'calibration_started', durationSec: Math.round(targetMs / 1000) });
     return { ok: true, progress };
@@ -730,8 +739,9 @@ function registerIpcHandlers() {
 
   ipcMain.handle('auravoice:record-event', (_event, event) => {
     if (event?.type === 'undo') {
-      blinkStats.recordUndo(Date.now());
-      evaluateComfortPaceNow();
+      const nowTs = currentSignalNowMs();
+      blinkStats.recordUndo(nowTs);
+      evaluateComfortPaceNow(nowTs);
     }
     const saved = store.appendEvent(event);
     return {
@@ -750,6 +760,9 @@ function registerIpcHandlers() {
     if (activeMode === 'mock' && activeSource instanceof MockSignalSource) {
       activeSource.setIncludeVitals(normalized === 'all');
       readinessTracker.setMetricsMode(normalized);
+      readinessTracker.resetVitals();
+      breathingDetector.reset();
+      evaluateComfortPaceNow();
       return { ok: true, metricsMode: normalized };
     }
 
@@ -955,6 +968,9 @@ function registerIpcHandlers() {
     if (activeSource instanceof MockSignalSource) {
       activeSource.setIncludeVitals(Boolean(enabled));
       readinessTracker.setMetricsMode(activeSource.metricsMode);
+      readinessTracker.resetVitals();
+      breathingDetector.reset();
+      evaluateComfortPaceNow();
       return { ok: true, metricsMode: activeSource.metricsMode };
     }
     return { ok: false };

@@ -164,15 +164,45 @@ export class CalibrationSession {
     let openThreshold = DEFAULT_LONG_BLINK_CONFIG.openThreshold;
     let usedPersonalizedEar = false;
 
+    const MIN_HYSTERESIS = 0.025;
+    const OPEN_SAFETY_MARGIN = 0.015;
+
     if (candidateClosed !== null && openEarMedian - candidateClosed >= 0.065) {
-      closedEarMin = Number(candidateClosed.toFixed(3));
-      closeThreshold = Number(
-        clamp(closedEarMin + 0.35 * (openEarMedian - closedEarMin), 0.095, 0.130).toFixed(3)
+      const candidateClosedRounded = Number(candidateClosed.toFixed(3));
+      const rawClose = clamp(
+        candidateClosedRounded + 0.35 * (openEarMedian - candidateClosedRounded),
+        0.095,
+        0.130
       );
-      openThreshold = Number(
-        clamp(closeThreshold + 0.030, closeThreshold + 0.025, openEarMedian - 0.035).toFixed(3)
-      );
-      usedPersonalizedEar = true;
+      const prefOpenMax = openEarMedian - 0.035;
+      const hardOpenMax = openEarMedian - OPEN_SAFETY_MARGIN;
+
+      let nextClose;
+      let nextOpen;
+      if (prefOpenMax >= rawClose + MIN_HYSTERESIS) {
+        nextClose = rawClose;
+        nextOpen = clamp(nextClose + 0.030, nextClose + MIN_HYSTERESIS, prefOpenMax);
+      } else {
+        // Dim-room low openEarMedian: gently lower closeThreshold within safe floor above closedEarMin
+        // while strictly preserving >= 0.025 hysteresis and safety margin below open eyes.
+        const safeFloor = Math.max(candidateClosedRounded + 0.020, 0.085);
+        nextClose = Math.max(safeFloor, Math.min(rawClose, hardOpenMax - MIN_HYSTERESIS));
+        nextOpen = Math.min(hardOpenMax, nextClose + 0.030);
+      }
+
+      const roundedClose = Number(nextClose.toFixed(3));
+      const roundedOpen = Number(nextOpen.toFixed(3));
+
+      if (
+        roundedOpen - roundedClose >= MIN_HYSTERESIS - 1e-9 &&
+        roundedOpen <= hardOpenMax + 1e-9 &&
+        roundedClose > candidateClosedRounded
+      ) {
+        closedEarMin = candidateClosedRounded;
+        closeThreshold = roundedClose;
+        openThreshold = roundedOpen;
+        usedPersonalizedEar = true;
+      }
     }
 
     const stage1Sec = (this.durationMs * this.stage2Fraction) / 1000;

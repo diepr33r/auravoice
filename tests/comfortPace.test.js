@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { ComfortPaceEngine } from '../src/pace/comfortPace.js';
 import { CalibrationSession } from '../src/pace/calibration.js';
 import { ReadinessTracker, SIGNAL_STATUS } from '../src/detectors/readinessTracker.js';
 import { BlinkStatsTracker } from '../src/detectors/blinkStats.js';
 import { BreathingIrregularityDetector } from '../src/detectors/breathingIrregularity.js';
+import { loadRecordingFrames } from '../src/signals/replayer.js';
 
 test('ReadinessTracker enforces FACE_ONLY_MODE vs WARMING_UP vs READY vs NO_FACE', () => {
   const tracker = new ReadinessTracker({ metricsMode: 'face', fastStaleMs: 3000 });
@@ -339,9 +342,12 @@ test('ReadinessTracker expires stale vitals after slowStaleMs and drops immediat
     hrv: null,
   });
   assert.equal(rStale.ear.ready, true);
-  assert.equal(rStale.breathing.status, SIGNAL_STATUS.WARMING_UP);
-  assert.equal(rStale.pulse.status, SIGNAL_STATUS.WARMING_UP);
-  assert.equal(rStale.hrv.status, SIGNAL_STATUS.WARMING_UP);
+  assert.equal(rStale.breathing.status, SIGNAL_STATUS.STALE);
+  assert.equal(rStale.pulse.status, SIGNAL_STATUS.STALE);
+  assert.equal(rStale.hrv.status, SIGNAL_STATUS.STALE);
+  assert.equal(rStale.breathing.confidence, null);
+  assert.equal(rStale.pulse.confidence, null);
+  assert.equal(rStale.hrv.confidence, null);
 
   // Fresh vitals again, then immediate kChestNotVisible & kNoFaceFound checks
   tracker.updateFrame({
@@ -407,4 +413,223 @@ test('ComfortPaceEngine scales 700ms default baseMinSelectMs smoothly up to 850m
     });
   }
   assert.ok(adapted.minSelectMs > 780 && adapted.minSelectMs <= 850);
+});
+
+test('ReadinessTracker rejects NaN/<=0 vitals, isolates breathingRate staleness from trace, and clears via resetVitals()', () => {
+  const tracker = new ReadinessTracker({ metricsMode: 'all', slowStaleMs: 18_000 });
+  tracker.updateValidation({ ok: true, codeName: 'kOk', timestampMs: 1000 });
+
+  // Invalid values (0, negative, NaN) must NEVER pass the READY gate
+  const bad = tracker.updateFrame({
+    timestampMs: 1000,
+    ear: 0.22,
+    landmarksStable: true,
+    breathingRate: { value: 0, stable: true, confidence: 60 },
+    breathingTrace: { value: NaN, stable: true },
+    pulseRate: { value: -10, stable: true, confidence: 60 },
+    hrv: { rmssd: NaN, stable: true, confidence: 60 },
+  });
+  assert.equal(bad.breathing.ready, false);
+  assert.equal(bad.breathing.status, SIGNAL_STATUS.WARMING_UP);
+  assert.equal(bad.pulse.ready, false);
+  assert.equal(bad.hrv.ready, false);
+  assert.equal(bad.breathing.confidence, null);
+  assert.equal(bad.pulse.confidence, null);
+  assert.equal(bad.hrv.confidence, null);
+
+  const nanRes = tracker.updateFrame({
+    timestampMs: 1100,
+    ear: 0.22,
+    landmarksStable: true,
+    breathingRate: { value: NaN, stable: true, confidence: 70 },
+    pulseRate: { value: NaN, stable: true, confidence: 70 },
+    hrv: { rmssd: 0, stable: true, confidence: 70 },
+  });
+  assert.equal(nanRes.breathing.ready, false);
+  assert.equal(nanRes.pulse.ready, false);
+  assert.equal(nanRes.hrv.ready, false);
+
+  // Valid breathingRate + breathingTrace at t=2000ms
+  const good = tracker.updateFrame({
+    timestampMs: 2000,
+    ear: 0.22,
+    landmarksStable: true,
+    breathingRate: { value: 16.5, stable: true, confidence: 80 },
+    breathingTrace: { value: 0.2, stable: true },
+    pulseRate: { value: 74, stable: true, confidence: 90 },
+  });
+  assert.equal(good.breathing.rateReady, true);
+  assert.equal(good.breathing.traceReady, true);
+  assert.equal(good.breathing.rate, 16.5);
+
+  // 30s later, ONLY breathingTrace arrives -> traceReady stays true, rateReady expires cleanly!
+  const split = tracker.updateFrame({
+    timestampMs: 32_000,
+    ear: 0.22,
+    landmarksStable: true,
+    breathingRate: null,
+    breathingTrace: { value: 0.4, stable: true },
+  });
+  assert.equal(split.breathing.traceReady, true);
+  assert.equal(split.breathing.rateReady, false);
+  assert.equal(split.breathing.rate, null);
+  assert.equal(split.breathing.confidence, null);
+  assert.equal(split.pulse.status, SIGNAL_STATUS.STALE);
+
+  // resetVitals() wipes cached vitals immediately (e.g., when toggling Mock Vitals mode)
+  tracker.resetVitals();
+  const afterReset = tracker.getSnapshot(32_500);
+  assert.equal(afterReset.breathing.status, SIGNAL_STATUS.WARMING_UP);
+  assert.equal(afterReset.breathing.rateReady, false);
+  assert.equal(afterReset.breathing.traceReady, false);
+  assert.equal(afterReset.pulse.status, SIGNAL_STATUS.WARMING_UP);
+  assert.equal(afterReset.ear.ready, true, 'resetVitals() must preserve EAR readiness');
+});
+
+test('ComfortPaceEngine is immune to NaN vitals, resets EMA on Fixed toggle, and snaps cleanly back to base', () => {
+  const pace = new ComfortPaceEngine({
+    mode: 'comfort',
+    baseScanIntervalMs: 1600,
+    baseMinSelectMs: 700,
+  });
+
+  // Poison attempt with NaN / <=0 values
+  const outBad = pace.evaluate({
+    readiness: {
+      breathing: { ready: true, rate: NaN },
+      pulse: { ready: true, value: NaN },
+      hrv: { ready: true, rmssd: -5 },
+    },
+    blinkStats: {
+      rateReady: true,
+      durationReady: true,
+      rateDeltaPct: NaN,
+      durationDeltaPct: NaN,
+      recentUndoCount: NaN,
+    },
+  });
+  assert.ok(Number.isFinite(outBad.scanIntervalMs));
+  assert.ok(Number.isFinite(outBad.minSelectMs));
+  assert.ok(Number.isFinite(outBad.comfortIndex));
+  assert.equal(outBad.slowDriftScore, 0);
+
+  // Follow-up valid frame recovers with a valid session anchor (never stuck at NaN)
+  const outValid = pace.evaluate({
+    readiness: { pulse: { ready: true, value: 72 }, breathing: { ready: false }, hrv: { ready: false } },
+  });
+  assert.equal(pace._sessionStartVitals.pulseRate, 72);
+  assert.ok(Number.isFinite(outValid.comfortIndex));
+
+  // Build up elevated EMA, then toggle Comfort -> Fixed -> Comfort (must NOT spike from stale EMA)
+  const highShift = {
+    blinkStats: { rateReady: true, durationReady: true, rateDeltaPct: 85, durationDeltaPct: 85, recentUndoCount: 2 },
+  };
+  for (let i = 0; i < 10; i += 1) pace.evaluate(highShift);
+  assert.ok(pace.evaluate(highShift).scanIntervalMs > 2400);
+
+  pace.setMode('fixed');
+  const duringFixed = pace.evaluate(highShift);
+  assert.equal(duringFixed.scanIntervalMs, 1600);
+  assert.equal(duringFixed.minSelectMs, 700);
+
+  pace.setMode('comfort');
+  const calmInput = {
+    blinkStats: { rateReady: true, durationReady: true, rateDeltaPct: 0, durationDeltaPct: 0, recentUndoCount: 0 },
+  };
+  const backToComfort = pace.evaluate(calmInput);
+  assert.equal(backToComfort.scanIntervalMs, 1600);
+  assert.equal(backToComfort.minSelectMs, 700);
+
+  // Verify clean decay back to EXACT baseScanIntervalMs (no 59ms deadband stickiness)
+  for (let i = 0; i < 10; i += 1) pace.evaluate(highShift);
+  let settled = null;
+  for (let i = 0; i < 20; i += 1) settled = pace.evaluate(calmInput);
+  assert.equal(settled.scanIntervalMs, 1600);
+  assert.equal(settled.minSelectMs, 700);
+});
+
+test('CalibrationSession preserves >= 0.025 hysteresis in dim rooms and falls back safely if separation fails', () => {
+  const runCal = (openEar, closedEar) => {
+    const cal = new CalibrationSession({ durationMs: 10_000 });
+    cal.start(10_000, 1000);
+    for (let t = 1000; t < 8500; t += 100) {
+      cal.ingestFrame({ ear: openEar, sdkBlinking: false }, t);
+    }
+    let result = null;
+    for (let t = 8500; t <= 11_000; t += 100) {
+      const step = cal.ingestFrame({ ear: t < 9500 ? closedEar : openEar, sdkBlinking: false }, t);
+      if (step.completed) result = step.result;
+    }
+    return result;
+  };
+
+  for (const [openEar, closedEar] of [[0.155, 0.075], [0.132, 0.050]]) {
+    const res = runCal(openEar, closedEar);
+    const gap = Number((res.openThreshold - res.closeThreshold).toFixed(4));
+    assert.ok(gap >= 0.025, `Dim-room (${openEar}/${closedEar}) hysteresis gap must be >= 0.025, got ${gap}`);
+    assert.ok(res.openThreshold < openEar, 'openThreshold must stay safely below openEarMedian');
+    assert.ok(res.closeThreshold > closedEar, 'closeThreshold must stay safely above closedEarMin');
+  }
+});
+
+test('BlinkStatsTracker filters aborted holds (>450ms), requires >=3 blinks for durationReady, and resets on backward ts jump', () => {
+  const stats = new BlinkStatsTracker({
+    baseline: { baselineBlinkRatePerMin: 15, baselineBlinkDurationMs: 220 },
+    minObservationMs: 10_000,
+  });
+  stats.tick(1000);
+
+  // Aborted deliberate holds (~528ms) must be excluded from natural blink duration average
+  stats.recordNaturalBlink(528, 2000);
+  stats.recordNaturalBlink(600, 4000);
+  assert.equal(stats.getStats(5000).blinkCountInWindow, 0);
+
+  // 2 natural blinks are NOT enough for durationReady (needs >= 3)
+  stats.recordNaturalBlink(210, 6000);
+  stats.recordNaturalBlink(220, 8000);
+  assert.equal(stats.getStats(9000).durationReady, false);
+
+  // 3rd natural blink enables durationReady
+  stats.recordNaturalBlink(230, 10_000);
+  const s3 = stats.getStats(12_000);
+  assert.equal(s3.durationReady, true);
+  assert.equal(Math.round(s3.avgBlinkDurationMs), 220);
+
+  // Backward timestamp jump (> 2000ms) resets rolling windows cleanly
+  stats.recordUndo(12_000);
+  stats.tick(2000);
+  const afterJump = stats.getStats(3000);
+  assert.equal(afterJump.blinkCountInWindow, 0);
+  assert.equal(afterJump.recentUndoCount, 0);
+  assert.equal(afterJump.durationReady, false);
+});
+
+test('loadRecordingFrames() does not duplicate vitals onto every 30 Hz landmark frame on Phase 0 recording', async (t) => {
+  const target = path.resolve('spike', 'recordings', '20261212-133029_long-blink-20.jsonl');
+  if (!fs.existsSync(target)) {
+    t.skip('Local Phase 0 Full Vitals recording not present');
+    return;
+  }
+
+  const rawLines = fs.readFileSync(target, 'utf8').trim().split('\n');
+  let rawPulsePackets = 0;
+  let rawRatePackets = 0;
+  for (const line of rawLines) {
+    try {
+      const r = JSON.parse(line);
+      if (r.type !== 'metrics') continue;
+      if (r.cardio?.pulseRate?.length > 0) rawPulsePackets += 1;
+      if (r.breathing?.rate?.length > 0) rawRatePackets += 1;
+    } catch {
+      // ignore
+    }
+  }
+
+  const frames = await loadRecordingFrames(target);
+  const loadedPulseFrames = frames.filter((f) => f.pulseRate !== null).length;
+  const loadedRateFrames = frames.filter((f) => f.breathingRate !== null).length;
+
+  assert.equal(loadedPulseFrames, rawPulsePackets, 'pulseRate must attach only to packets that actually contained it');
+  assert.equal(loadedRateFrames, rawRatePackets, 'breathingRate must attach only to packets that actually contained it');
+  assert.ok(loadedPulseFrames < frames.length * 0.1, 'Sparse vitals must not be smeared across 30 Hz frames');
 });

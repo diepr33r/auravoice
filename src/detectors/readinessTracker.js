@@ -9,6 +9,7 @@
 export const SIGNAL_STATUS = Object.freeze({
   READY: 'READY',
   WARMING_UP: 'WARMING_UP',
+  STALE: 'STALE',
   FACE_ONLY_MODE: 'FACE_ONLY_MODE',
   NO_FACE: 'NO_FACE',
 });
@@ -32,7 +33,8 @@ export class ReadinessTracker {
 
     this._lastEarReadyMs = 0;
     this._lastExprReadyMs = 0;
-    this._lastBreathingReadyMs = 0;
+    this._lastBreathingRateReadyMs = 0;
+    this._lastBreathingTraceReadyMs = 0;
     this._lastPulseReadyMs = 0;
     this._lastHrvReadyMs = 0;
 
@@ -44,6 +46,17 @@ export class ReadinessTracker {
       pulseRate: null,
       hrv: null,
     };
+  }
+
+  resetVitals() {
+    this._lastBreathingRateReadyMs = 0;
+    this._lastBreathingTraceReadyMs = 0;
+    this._lastPulseReadyMs = 0;
+    this._lastHrvReadyMs = 0;
+    this._latest.breathingRate = null;
+    this._latest.breathingTrace = null;
+    this._latest.pulseRate = null;
+    this._latest.hrv = null;
   }
 
   updateValidation({ ok, codeName, timestampMs }) {
@@ -72,19 +85,34 @@ export class ReadinessTracker {
     }
 
     if (this._vitalsEnabled()) {
-      if (frame.breathingRate?.stable && typeof frame.breathingRate.value === 'number') {
-        this._lastBreathingReadyMs = now;
+      if (
+        frame.breathingRate?.stable &&
+        Number.isFinite(frame.breathingRate.value) &&
+        frame.breathingRate.value > 0
+      ) {
+        this._lastBreathingRateReadyMs = now;
         this._latest.breathingRate = frame.breathingRate;
       }
-      if (frame.breathingTrace?.stable && typeof frame.breathingTrace.value === 'number') {
-        this._lastBreathingReadyMs = Math.max(this._lastBreathingReadyMs, now);
+      if (
+        frame.breathingTrace?.stable &&
+        Number.isFinite(frame.breathingTrace.value)
+      ) {
+        this._lastBreathingTraceReadyMs = now;
         this._latest.breathingTrace = frame.breathingTrace;
       }
-      if (frame.pulseRate?.stable && typeof frame.pulseRate.value === 'number') {
+      if (
+        frame.pulseRate?.stable &&
+        Number.isFinite(frame.pulseRate.value) &&
+        frame.pulseRate.value > 0
+      ) {
         this._lastPulseReadyMs = now;
         this._latest.pulseRate = frame.pulseRate;
       }
-      if (frame.hrv?.stable && typeof frame.hrv.rmssd === 'number' && frame.hrv.rmssd > 0) {
+      if (
+        frame.hrv?.stable &&
+        Number.isFinite(frame.hrv.rmssd) &&
+        frame.hrv.rmssd > 0
+      ) {
         this._lastHrvReadyMs = now;
         this._latest.hrv = frame.hrv;
       }
@@ -120,32 +148,46 @@ export class ReadinessTracker {
           : SIGNAL_STATUS.WARMING_UP;
 
     let breathingStatus = SIGNAL_STATUS.FACE_ONLY_MODE;
+    let breathingRateReady = false;
+    let breathingTraceReady = false;
     let pulseStatus = SIGNAL_STATUS.FACE_ONLY_MODE;
     let hrvStatus = SIGNAL_STATUS.FACE_ONLY_MODE;
 
+    const slowStatusFor = (lastMs, vitalsAllowed) => {
+      if (vitalsAllowed && lastMs > 0 && nowMs - lastMs <= this.slowStaleMs) {
+        return SIGNAL_STATUS.READY;
+      }
+      if (validationFaceBlocked || noFace) {
+        return SIGNAL_STATUS.NO_FACE;
+      }
+      if (vitalsAllowed && lastMs > 0 && nowMs - lastMs > this.slowStaleMs) {
+        return SIGNAL_STATUS.STALE;
+      }
+      return SIGNAL_STATUS.WARMING_UP;
+    };
+
     if (this._vitalsEnabled()) {
       const vitalsAllowed = !validationFaceBlocked && !validationChestBlocked;
+      breathingRateReady =
+        vitalsAllowed && this._lastBreathingRateReadyMs > 0 && nowMs - this._lastBreathingRateReadyMs <= this.slowStaleMs;
+      breathingTraceReady =
+        vitalsAllowed && this._lastBreathingTraceReadyMs > 0 && nowMs - this._lastBreathingTraceReadyMs <= this.slowStaleMs;
+      const breathingLastMs = Math.max(this._lastBreathingRateReadyMs, this._lastBreathingTraceReadyMs);
       breathingStatus =
-        vitalsAllowed && this._lastBreathingReadyMs > 0 && nowMs - this._lastBreathingReadyMs <= this.slowStaleMs
+        breathingRateReady || breathingTraceReady
           ? SIGNAL_STATUS.READY
           : validationFaceBlocked || noFace
             ? SIGNAL_STATUS.NO_FACE
-            : SIGNAL_STATUS.WARMING_UP;
+            : vitalsAllowed && breathingLastMs > 0 && nowMs - breathingLastMs > this.slowStaleMs
+              ? SIGNAL_STATUS.STALE
+              : SIGNAL_STATUS.WARMING_UP;
 
-      pulseStatus =
-        vitalsAllowed && this._lastPulseReadyMs > 0 && nowMs - this._lastPulseReadyMs <= this.slowStaleMs
-          ? SIGNAL_STATUS.READY
-          : validationFaceBlocked || noFace
-            ? SIGNAL_STATUS.NO_FACE
-            : SIGNAL_STATUS.WARMING_UP;
-
-      hrvStatus =
-        vitalsAllowed && this._lastHrvReadyMs > 0 && nowMs - this._lastHrvReadyMs <= this.slowStaleMs
-          ? SIGNAL_STATUS.READY
-          : validationFaceBlocked || noFace
-            ? SIGNAL_STATUS.NO_FACE
-            : SIGNAL_STATUS.WARMING_UP;
+      pulseStatus = slowStatusFor(this._lastPulseReadyMs, vitalsAllowed);
+      hrvStatus = slowStatusFor(this._lastHrvReadyMs, vitalsAllowed);
     }
+
+    const pulseReady = pulseStatus === SIGNAL_STATUS.READY;
+    const hrvReady = hrvStatus === SIGNAL_STATUS.READY;
 
     return {
       metricsMode: this.metricsMode,
@@ -161,20 +203,22 @@ export class ReadinessTracker {
       breathing: {
         status: breathingStatus,
         ready: breathingStatus === SIGNAL_STATUS.READY,
-        rate: breathingStatus === SIGNAL_STATUS.READY ? this._latest.breathingRate?.value ?? null : null,
-        confidence: this._latest.breathingRate?.confidence ?? null,
+        rateReady: breathingRateReady,
+        traceReady: breathingTraceReady,
+        rate: breathingRateReady ? this._latest.breathingRate?.value ?? null : null,
+        confidence: breathingRateReady ? this._latest.breathingRate?.confidence ?? null : null,
       },
       pulse: {
         status: pulseStatus,
-        ready: pulseStatus === SIGNAL_STATUS.READY,
-        value: pulseStatus === SIGNAL_STATUS.READY ? this._latest.pulseRate?.value ?? null : null,
-        confidence: this._latest.pulseRate?.confidence ?? null,
+        ready: pulseReady,
+        value: pulseReady ? this._latest.pulseRate?.value ?? null : null,
+        confidence: pulseReady ? this._latest.pulseRate?.confidence ?? null : null,
       },
       hrv: {
         status: hrvStatus,
-        ready: hrvStatus === SIGNAL_STATUS.READY,
-        rmssd: hrvStatus === SIGNAL_STATUS.READY ? this._latest.hrv?.rmssd ?? null : null,
-        confidence: this._latest.hrv?.confidence ?? null,
+        ready: hrvReady,
+        rmssd: hrvReady ? this._latest.hrv?.rmssd ?? null : null,
+        confidence: hrvReady ? this._latest.hrv?.confidence ?? null : null,
       },
     };
   }

@@ -79,8 +79,7 @@ export class ComfortPaceEngine {
   setMode(mode) {
     this.config.mode = mode === 'fixed' ? 'fixed' : 'comfort';
     if (this.config.mode === 'fixed') {
-      this._currentScanMs = this.config.baseScanIntervalMs;
-      this._currentSelectMs = this.config.baseMinSelectMs;
+      this.resetSmoothing();
     }
   }
 
@@ -113,13 +112,13 @@ export class ComfortPaceEngine {
    * Optionally seed slow-signal session-start anchors from F2 calibration.
    */
   setSessionStartVitals({ breathingRate = null, pulseRate = null, hrvRmssd = null } = {}) {
-    if (typeof breathingRate === 'number' && breathingRate > 4) {
+    if (typeof breathingRate === 'number' && Number.isFinite(breathingRate) && breathingRate > 4) {
       this._sessionStartVitals.breathingRate = breathingRate;
     }
-    if (typeof pulseRate === 'number' && pulseRate > 35) {
+    if (typeof pulseRate === 'number' && Number.isFinite(pulseRate) && pulseRate > 35) {
       this._sessionStartVitals.pulseRate = pulseRate;
     }
-    if (typeof hrvRmssd === 'number' && hrvRmssd > 5) {
+    if (typeof hrvRmssd === 'number' && Number.isFinite(hrvRmssd) && hrvRmssd > 5) {
       this._sessionStartVitals.hrvRmssd = hrvRmssd;
     }
   }
@@ -162,7 +161,7 @@ export class ComfortPaceEngine {
     let durationRawScore = 0;
     let undoSelectMargin = 0;
 
-    if (blinkStats?.durationReady && typeof blinkStats.durationDeltaPct === 'number') {
+    if (blinkStats?.durationReady && Number.isFinite(blinkStats.durationDeltaPct)) {
       // +8% -> starts easing; +80% -> full scan slowdown contribution
       durationRawScore = clamp01((blinkStats.durationDeltaPct - 8) / 72);
       fastWeightedSum += durationRawScore * 0.45;
@@ -173,7 +172,7 @@ export class ComfortPaceEngine {
       }
     }
 
-    if (blinkStats?.rateReady && typeof blinkStats.rateDeltaPct === 'number') {
+    if (blinkStats?.rateReady && Number.isFinite(blinkStats.rateDeltaPct)) {
       // +12% -> starts easing; +90% -> full contribution
       const rateScore = clamp01((blinkStats.rateDeltaPct - 12) / 78);
       fastWeightedSum += rateScore * 0.30;
@@ -184,7 +183,7 @@ export class ComfortPaceEngine {
       }
     }
 
-    if (typeof blinkStats?.recentUndoCount === 'number' && blinkStats.recentUndoCount > 0) {
+    if (Number.isFinite(blinkStats?.recentUndoCount) && blinkStats.recentUndoCount > 0) {
       const undoScore = clamp01(blinkStats.recentUndoCount / 3);
       fastWeightedSum += undoScore * 0.25;
       fastWeightTotal += 0.25;
@@ -196,7 +195,7 @@ export class ComfortPaceEngine {
     if (
       readiness?.breathing?.ready &&
       breathingIrregularity?.ready &&
-      typeof breathingIrregularity.irregularityScore === 'number'
+      Number.isFinite(breathingIrregularity.irregularityScore)
     ) {
       const brScore = clamp01(breathingIrregularity.irregularityScore);
       fastWeightedSum += brScore * 0.20;
@@ -207,62 +206,87 @@ export class ComfortPaceEngine {
       }
     }
 
-    const rawFastScore = fastWeightTotal > 0 ? fastWeightedSum / fastWeightTotal : 0;
+    const rawFastScore = fastWeightTotal > 0 ? clamp01(fastWeightedSum / fastWeightTotal) : 0;
 
     // -------- 2. SLOW PACING PROXIES (Secondary — Session Drift only when READY) --------
     let slowWeightedSum = 0;
     let slowWeightTotal = 0;
 
-    if (readiness?.breathing?.ready && typeof readiness.breathing.rate === 'number') {
+    if (
+      readiness?.breathing?.ready &&
+      Number.isFinite(readiness.breathing.rate) &&
+      readiness.breathing.rate > 0
+    ) {
       const val = readiness.breathing.rate;
-      if (this._sessionStartVitals.breathingRate === null) {
+      const anchor = this._sessionStartVitals.breathingRate;
+      if (!Number.isFinite(anchor) || anchor <= 0) {
         this._sessionStartVitals.breathingRate = val;
       } else {
-        const pct = Math.abs(val - this._sessionStartVitals.breathingRate) / Math.max(8, this._sessionStartVitals.breathingRate);
+        const pct = Math.abs(val - anchor) / Math.max(8, anchor);
         const drift = clamp01((pct - 0.12) / 0.35);
-        slowWeightedSum += drift * 0.35;
-        slowWeightTotal += 0.35;
-        activeSignals.push('breathing_rate_drift');
-        if (drift >= 0.35) drivers.push('breathing session drift');
+        if (Number.isFinite(drift)) {
+          slowWeightedSum += drift * 0.35;
+          slowWeightTotal += 0.35;
+          activeSignals.push('breathing_rate_drift');
+          if (drift >= 0.35) drivers.push('breathing session drift');
+        }
       }
     }
 
-    if (readiness?.pulse?.ready && typeof readiness.pulse.value === 'number') {
+    if (
+      readiness?.pulse?.ready &&
+      Number.isFinite(readiness.pulse.value) &&
+      readiness.pulse.value > 0
+    ) {
       const val = readiness.pulse.value;
-      if (this._sessionStartVitals.pulseRate === null) {
+      const anchor = this._sessionStartVitals.pulseRate;
+      if (!Number.isFinite(anchor) || anchor <= 0) {
         this._sessionStartVitals.pulseRate = val;
       } else {
-        const pct = Math.abs(val - this._sessionStartVitals.pulseRate) / Math.max(45, this._sessionStartVitals.pulseRate);
+        const pct = Math.abs(val - anchor) / Math.max(45, anchor);
         const drift = clamp01((pct - 0.10) / 0.25);
-        slowWeightedSum += drift * 0.30;
-        slowWeightTotal += 0.30;
-        activeSignals.push('pulse_drift');
-        if (drift >= 0.35) drivers.push('pulse session drift');
+        if (Number.isFinite(drift)) {
+          slowWeightedSum += drift * 0.30;
+          slowWeightTotal += 0.30;
+          activeSignals.push('pulse_drift');
+          if (drift >= 0.35) drivers.push('pulse session drift');
+        }
       }
     }
 
-    if (readiness?.hrv?.ready && typeof readiness.hrv.rmssd === 'number') {
+    if (
+      readiness?.hrv?.ready &&
+      Number.isFinite(readiness.hrv.rmssd) &&
+      readiness.hrv.rmssd > 0
+    ) {
       const val = readiness.hrv.rmssd;
-      if (this._sessionStartVitals.hrvRmssd === null) {
+      const anchor = this._sessionStartVitals.hrvRmssd;
+      if (!Number.isFinite(anchor) || anchor <= 0) {
         this._sessionStartVitals.hrvRmssd = val;
       } else {
         // Track downward HRV session drift relative to the user's own session start.
-        const dropPct = (this._sessionStartVitals.hrvRmssd - val) / Math.max(10, this._sessionStartVitals.hrvRmssd);
+        const dropPct = (anchor - val) / Math.max(10, anchor);
         const drift = clamp01((dropPct - 0.12) / 0.35);
-        slowWeightedSum += drift * 0.35;
-        slowWeightTotal += 0.35;
-        activeSignals.push('hrv_drift');
-        if (drift >= 0.35) drivers.push('HRV session drift');
+        if (Number.isFinite(drift)) {
+          slowWeightedSum += drift * 0.35;
+          slowWeightTotal += 0.35;
+          activeSignals.push('hrv_drift');
+          if (drift >= 0.35) drivers.push('HRV session drift');
+        }
       }
     }
 
-    const rawSlowDrift = slowWeightTotal > 0 ? slowWeightedSum / slowWeightTotal : 0;
+    const rawSlowDrift = slowWeightTotal > 0 ? clamp01(slowWeightedSum / slowWeightTotal) : 0;
 
-    // -------- 3. EMA SMOOTHING --------
-    const alpha = cfg.emaAlpha;
-    this._emaFastScore = alpha * rawFastScore + (1 - alpha) * this._emaFastScore;
-    this._emaDurationScore = alpha * durationRawScore + (1 - alpha) * this._emaDurationScore;
-    this._emaSlowDrift = (alpha * 0.5) * rawSlowDrift + (1 - alpha * 0.5) * this._emaSlowDrift;
+    // -------- 3. EMA SMOOTHING (NaN-safe) --------
+    const alpha = Number.isFinite(cfg.emaAlpha) ? cfg.emaAlpha : 0.25;
+    const prevFast = Number.isFinite(this._emaFastScore) ? this._emaFastScore : 0;
+    const prevDur = Number.isFinite(this._emaDurationScore) ? this._emaDurationScore : 0;
+    const prevSlow = Number.isFinite(this._emaSlowDrift) ? this._emaSlowDrift : 0;
+
+    this._emaFastScore = clamp01(alpha * rawFastScore + (1 - alpha) * prevFast);
+    this._emaDurationScore = clamp01(alpha * durationRawScore + (1 - alpha) * prevDur);
+    this._emaSlowDrift = clamp01((alpha * 0.5) * rawSlowDrift + (1 - alpha * 0.5) * prevSlow);
 
     // Combined selection-difficulty pacing index (0 = personal baseline, 1 = gentle maximum slowdown).
     const combinedScore =
@@ -293,10 +317,21 @@ export class ComfortPaceEngine {
       selectCeiling
     );
 
-    if (Math.abs(targetScanMs - this._currentScanMs) >= cfg.scanHysteresisMs) {
+    if (!Number.isFinite(this._currentScanMs)) this._currentScanMs = cfg.baseScanIntervalMs;
+    if (!Number.isFinite(this._currentSelectMs)) this._currentSelectMs = selectBase;
+
+    // Clean baseline recovery: once inputs return to baseline and EMA settles near zero,
+    // snap cleanly to base values instead of sticking inside the hysteresis deadband.
+    if (rawFastScore === 0 && rawSlowDrift === 0 && combinedScore < 0.03) {
+      this._currentScanMs = cfg.baseScanIntervalMs;
+      this._currentSelectMs = selectBase;
+    } else if (Math.abs(targetScanMs - this._currentScanMs) >= cfg.scanHysteresisMs) {
       this._currentScanMs = targetScanMs;
     }
-    if (Math.abs(targetSelectMs - this._currentSelectMs) >= cfg.selectHysteresisMs) {
+
+    if (durationRawScore === 0 && undoSelectMargin === 0 && selectDriver < 0.03) {
+      this._currentSelectMs = selectBase;
+    } else if (Math.abs(targetSelectMs - this._currentSelectMs) >= cfg.selectHysteresisMs) {
       this._currentSelectMs = targetSelectMs;
     }
 

@@ -16,7 +16,7 @@
 | **Between-Cluster Break** | ~35+ min normal computer/reading use (no recalibration) |
 | **Condition 2 — `Extended Session (Post-25m)`** | 4 blocks × 25 trials (**BAAB**: Comfort → Fixed → Fixed → Comfort, 17:44–18:12) |
 | **Sensing Mode for 200-Trial Benchmark** | **Relaxed Posture (Face-Only)** — chosen because sitting strictly upright to satisfy `kChestNotVisible` across 40 minutes proved fatiguing in real use (matching real-world reclining/seated AAC ergonomics) |
-| **Presage Full-Vitals Verification** | Complemented by a **3-Arm Replay Ablation** on real live `Full Vitals` capture (`20261212-133029_long-blink-20.jsonl`, 72.9s, 2,201 frames) |
+| **Presage Full-Vitals Verification** | Complemented by a **3-Arm Replay Ablation** on real live `Full Vitals` capture (`20261212-133029_long-blink-20.jsonl`, 72.9s, 2,395 numeric frames, uncached packet-level fidelity) |
 | **Error Criterion** | Automatic F9 Test Mode log: `selectedPhrase !== targetPhrase` |
 
 ---
@@ -56,15 +56,15 @@
 
 ## 3. 3-Arm Replay Ablation: Quantifying Presage Breathing, Pulse & HRV Contribution
 
-To directly answer *"What do Presage SmartSpectra's contactless vitals contribute beyond face-landmark blink timing?"*, we replayed our real live `Full Vitals` webcam recording (`20261212-133029_long-blink-20.jsonl`, **2,201 numeric frames · 72.9s · 18 deliberate long blinks**) through identical detector/baseline settings (`data/settings.json`: close `0.110` / open `0.140`, baseline `15/m`, `220ms`) across three arms:
+To directly answer *"What do Presage SmartSpectra's contactless vitals contribute beyond face-landmark blink timing?"*, we replayed our real live `Full Vitals` webcam recording (`20261212-133029_long-blink-20.jsonl`, **2,395 numeric frames · 72.9s · 18 deliberate long blinks**) with **packet-level uncached vitals** (exact parity with live `SmartSpectraAdapter`) through identical detector/baseline settings (`data/settings.json`: close `0.110` / open `0.140`, base hold `700ms`, baseline `15/m`, `220ms`) across three arms:
 
 | Ablation Arm | Avg Scan (ms) | Peak Scan (ms) | Avg Hold (ms) | Pace Adj. Rate | Breathing READY | Pulse READY | HRV READY | Vitals Active in Pacing |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1. Fixed Pace (Control)** | 1600 | 1600 | 600 | 0.0% | n/a | n/a | n/a | 0.0% |
-| **2. Comfort Pace — Face-Only** | 1600 | 1600 | 600 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
-| **3. Comfort Pace — Full Presage Vitals** | **1657** | **1967** | 600 | **28.3%** | **46.5%** | **83.2%** | **8.0%** | **82.6%** |
+| **1. Fixed Pace (Control)** | 1600 | 1600 | 700 | 0.0% | n/a | n/a | n/a | 0.0% |
+| **2. Comfort Pace — Face-Only** | 1600 | 1600 | 700 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| **3. Comfort Pace — Full Presage Vitals** | **1643** | **1971** | 700 | **18.8%** | **46.7%** | **83.7%** | **8.2%** | **82.6%** |
 
-- **Full Presage Vitals vs. Face-Only Delta:** **+57 ms** average scan easing and **+367 ms** peak scan easing (`1600 ms → 1967 ms`), with Presage vitals (`breathing.upperTrace` + `breathing.rate` + `cardio.pulseRate` + `cardio.hrv`) actively contributing to Comfort Pace on **82.6%** of post-warmup frames while Face-Only remained at `0.0%`. *(Re-verified after post-benchmark detector and performance commits `da2bdd1` & `920ffcd`: all ablation figures reproduce identically.)*
+- **Full Presage Vitals vs. Face-Only Delta:** **+43 ms** average scan easing and **+371 ms** peak scan easing (`1600 ms → 1971 ms`), with Presage vitals (`breathing.upperTrace` + `breathing.rate` + `cardio.pulseRate` + `cardio.hrv`) actively contributing to Comfort Pace on **82.6%** of post-warmup evaluations while Face-Only remained at `0.0%`. *(Uncached replayer audit fix: removing cross-packet vitals caching in `src/signals/replayer.js` eliminated duplicate `upperTrace` samples and adjusted `Pace Adj. Rate` cleanly from `28.3%` to the true `18.8%`; identical scan results reproduce at `--base-select-ms 600`.)*
 - **Accessibility Architecture Rationale:** During live Phase 4 testing, maintaining strict upper-chest visibility (`kChestNotVisible`) across a 40-minute communication session proved ergonomically restrictive for reclining or casually seated users. AuraVoice therefore defaults to **Relaxed Posture (Face-Only)** so communication is never blocked by posture, while offering **Full Vitals Mode** as an opt-in enhancement for upright desk use.
 
 ---

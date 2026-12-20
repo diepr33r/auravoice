@@ -356,7 +356,9 @@ export class BioHudRenderer {
           ? 'Face-only mode — excluded from Comfort Pace'
           : status === 'NO_FACE'
             ? 'No face or chest signal detected'
-            : 'Warming up breathing wave (~60s)...';
+            : status === 'STALE'
+              ? 'Breathing signal stale — waiting for fresh sample...'
+              : 'Warming up breathing wave (~60s)...';
       ctx.fillText(msg, w / 2, h / 2 + 4);
       ctx.textAlign = 'left';
       const aria = `Breathing waveform: ${msg}`;

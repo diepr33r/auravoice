@@ -269,6 +269,7 @@ function escapeHtml(str) {
 function formatReadinessStatus(status) {
   if (status === 'FACE_ONLY_MODE') return 'Face-only';
   if (status === 'NO_FACE') return 'No face';
+  if (status === 'STALE') return 'Stale';
   if (status === 'WARMING_UP') return 'Warming up';
   if (status === 'READY') return 'Ready';
   return 'Waiting';
@@ -1603,6 +1604,7 @@ window.auraVoice.onCalibrationUpdate((update) => {
     el.calibrationModal.classList.add('hidden');
     if (update.settings) state.settings = update.settings;
     if (update.storageStats) updateStorageStats(update.storageStats);
+    if (update.comfortPace) applyComfortPaceSnapshot(update.comfortPace);
     updateBaselineSummary(update.result);
     highlightActiveScanSlot();
     if (state.settings?.soundCuesEnabled) playSelectChime();
