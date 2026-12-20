@@ -62,9 +62,9 @@ To directly answer *"What do Presage SmartSpectra's contactless vitals contribut
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **1. Fixed Pace (Control)** | 1600 | 1600 | 700 | 0.0% | n/a | n/a | n/a | 0.0% |
 | **2. Comfort Pace — Face-Only** | 1600 | 1600 | 700 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
-| **3. Comfort Pace — Full Presage Vitals** | **1643** | **1971** | 700 | **18.8%** | **46.7%** | **83.7%** | **8.2%** | **82.6%** |
+| **3. Comfort Pace — Full Presage Vitals** | **1643** | **1971** | 700 | **19.6%** | **46.7%** | **83.7%** | **8.2%** | **82.6%** |
 
-- **Full Presage Vitals vs. Face-Only Delta:** **+43 ms** average scan easing and **+371 ms** peak scan easing (`1600 ms → 1971 ms`), with Presage vitals (`breathing.upperTrace` + `breathing.rate` + `cardio.pulseRate` + `cardio.hrv`) actively contributing to Comfort Pace on **82.6%** of post-warmup evaluations while Face-Only remained at `0.0%`. *(Uncached replayer audit fix: removing cross-packet vitals caching in `src/signals/replayer.js` eliminated duplicate `upperTrace` samples and adjusted `Pace Adj. Rate` cleanly from `28.3%` to the true `18.8%`; identical scan results reproduce at `--base-select-ms 600`.)*
+- **Full Presage Vitals vs. Face-Only Delta:** **+43 ms** average scan easing and **+371 ms** peak scan easing (`1600 ms → 1971 ms`), with Presage vitals (`breathing.upperTrace` + `breathing.rate` + `cardio.pulseRate` + `cardio.hrv`) actively contributing to Comfort Pace on **82.6%** of post-warmup evaluations while Face-Only remained at `0.0%`. *(Uncached replayer audit fix: removing cross-packet vitals caching in `src/signals/replayer.js` eliminated duplicate `upperTrace` samples and adjusted `Pace Adj. Rate` cleanly from `28.3%` to the true `19.6%`; identical scan results reproduce at `--base-select-ms 600`.)*
 - **Accessibility Architecture Rationale:** During live Phase 4 testing, maintaining strict upper-chest visibility (`kChestNotVisible`) across a 40-minute communication session proved ergonomically restrictive for reclining or casually seated users. AuraVoice therefore defaults to **Relaxed Posture (Face-Only)** so communication is never blocked by posture, while offering **Full Vitals Mode** as an opt-in enhancement for upright desk use.
 
 ---
@@ -82,7 +82,7 @@ Running 200 live trials across afternoon and dusk uncovered two critical real-wo
 
 ## 5. Honest Limitations
 
-- **Single-subject self-benchmark (N = 1):** All 200 trials were performed by the author, not unblinded clinical AAC users. Individual eyelid biomechanics, fatigue curves, and communication endurance vary widely.
+- **Single-subject self-benchmark (N = 1):** All 200 trials were performed by the author, not unblinded clinical AAC users. Individual eyelid biomechanics, pacing profiles, and communication endurance vary widely.
 - **Modest overall effect size (-2.0 pp):** Across 200 trials, Comfort Pace reduced overall errors modestly (`17% → 15%`) and eliminated Undos (`3 → 0`) at a `+0.83s` speed trade-off. In the `Extended` cluster specifically, error rates tied (`16%` vs. `16%`) due to the Block #5 transition spike (`24%`), though Block #8 dropped to `8%` vs. `20%` in Block #7.
 - **High Fresh adjustment rate (62%):** Comfort Pace engaged frequently even during `Fresh` blocks, indicating that baseline blink-rate/duration triggers remain somewhat sensitive during active communication and warrant wider deadbands in future tuning.
 - **Split lighting/commit conditions:** Blocks #1–#4 ran in afternoon light (`c06bd6c`) and Blocks #5–#8 ran in dusk lighting with `Fill Light` (`e81d006`); results should be interpreted as an exploratory pilot benchmark, not a controlled clinical study.

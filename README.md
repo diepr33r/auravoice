@@ -30,7 +30,7 @@ Most webcam-based demos treat sensing as a passive dashboard (displaying BPM num
 | Explainable Live Bio-HUD & Comfort Pace | F8 Offline 1,733-Word Spelling Board |
 | :---: | :---: |
 | ![Live Bio-HUD with EAR and Breathing Waveforms](docs/screenshots/03-biohud-comfort-pace.png) | ![Offline Row-Column Spelling Board with Word Prediction](docs/screenshots/04-spelling-board.png) |
-| *Real-time EAR/breathing waveforms, `READY` badges, diagnostic strip, and plain-language pacing explanation.* | *Hands-free Row-Column scanning with instant offline prefix suggestions (`water`, `want`, `wait`…).* |
+| *Real-time EAR/breathing waveforms, `READY` badges, diagnostic strip, and plain-language pacing explanation.* | *Hands-free Row-Column scanning with instant offline prefix suggestions (`water`, `wait`, `warm`…).* |
 
 <p align="center">
   <img src="docs/screenshots/05-high-contrast-settings.png" alt="WCAG AAA High Contrast Mode and Settings Modal" width="78%" /><br/>
@@ -47,9 +47,9 @@ Every optical and physiological signal comes from **one local `@smartspectra/nod
 | :--- | :--- | :--- | :--- | :--- |
 | `face.landmarks` (478 pts → 6-pt EAR) + `face.blinking` | ~30 Hz · Immediate | `stable === true` & `kOk` | Long-blink input (`0.70 s`), `3.0 s` pause hold, natural blink-timing/rate proxies, relative-EAR + SDK blinking fusion | Safely paused (`NO_FACE`); zero false triggers |
 | `face.expression` (`HAPPY`, `SURPRISE`, `NEUTRAL`) | ~30 Hz · Immediate | `stable === true` | Optional F4 voice tone cue (`Warm / Curious / Calm`) from the 1 s pre-closure window | Falls back to `Calm`; 1-click manual lock |
-| `breathing.upperTrace` | ~20–30 Hz · ~32–45 s (Full Vitals) | `metricsMode === 'all'` & `stable` | Fast pacing proxy: breathing steadiness (up to 20% weight easing `scanIntervalMs`) | Strictly excluded (`FACE_ONLY_MODE` / `WARMING_UP` / `STALE`) |
-| `breathing.rate` | ~0.2–1 Hz · ~32–45 s (Full Vitals) | `metricsMode === 'all'` & `stable` | Slow session drift factor on `scanIntervalMs` (split freshness from `upperTrace`) | Strictly excluded until `READY` |
-| `cardio.pulseRate` & `cardio.hrv` (`rmssd`) | ~0.2–1 Hz · ~13–20 s / ~67–74 s | `metricsMode === 'all'` & `stable` & `> 0` | Slow session drift factor (max 22% weight) relative to user's own session start | Strictly excluded; `NaN` / `<= 0` rejected |
+| `breathing.upperTrace` | ~20–30 Hz · ~39–44 s (Full Vitals) | `metricsMode === 'all'` & `stable` | Fast pacing proxy: breathing steadiness (weight 0.20, normalized across `READY` fast proxies, easing `scanIntervalMs`) | Strictly excluded (`FACE_ONLY_MODE` / `WARMING_UP` / `STALE`) |
+| `breathing.rate` | ~0.2–1 Hz · ~39–44 s (Full Vitals) | `metricsMode === 'all'` & `stable` | Slow session drift factor on `scanIntervalMs` (split freshness from `upperTrace`) | Strictly excluded until `READY` |
+| `cardio.pulseRate` & `cardio.hrv` (`rmssd`) | ~0.2–1 Hz · ~20 s (pulse) / ~74 s (HRV; ~75 s full convergence) | `metricsMode === 'all'` & `stable` & `> 0` | Slow session drift factor (max 22% weight) relative to user's own session start | Strictly excluded; `NaN` / `<= 0` rejected |
 | Interaction events (`Back / Undo`) | Event-driven (120 s) | Always local | Undo cluster slows `scanIntervalMs` and adds bounded safety margin to `minSelectMs` | Zero contribution when idle |
 
 See [docs/signal-mapping.md](docs/signal-mapping.md) for full ergonomic bounds and the 3-tier All-Lighting table.
@@ -136,7 +136,7 @@ Replaying `20261212-133029_long-blink-20.jsonl` (**2,395 numeric frames · 72.9 
 | **Comfort Pace — Full Presage Vitals** | **1643 ms** (+43 ms) | **1971 ms** (+371 ms) | **19.6%** | **46.7%** | **83.7%** | **8.2%** | **82.6%** |
 
 ### Honest Limitations
-- **N = 1 exploratory self-benchmark:** All live benchmark trials were run by the solo author, not clinical AAC participants. Individual eyelid biomechanics, fatigue curves, and communication needs vary widely.
+- **N = 1 exploratory self-benchmark:** All live benchmark trials were run by the solo author, not clinical AAC participants. Individual eyelid biomechanics, pacing profiles, and communication needs vary widely.
 - **Modest error delta (−2.0 pp):** `Extended` tied on error rate (`16%` vs. `16%`) due to an evening low-light transition spike in Block #5 (`24%`) before stabilizing (`8%` in Block #8). That discovery drove the post-benchmark `0.70 s` sustained-closure guards and 3-tier All-Lighting upgrade.
 - **High `Fresh` adjustment rate (62%):** Indicates blink-timing triggers remain somewhat sensitive during active communication and merit wider deadbands in future tuning.
 - **RGB webcam physics & OS TTS:** No RGB webcam can see in pitch darkness (0 lux); AuraVoice explicitly falls back to Single-Switch (`Enter`). Tested on Windows 11 with local English SAPI voices (`Zira / David / Mark`).
@@ -170,7 +170,7 @@ Click **I Agree — Start Mock Mode (No Camera)** to test the entire app immedia
 
 ### Tests, Analysis & Windows Packaging
 ```bash
-# Run all 48 unit & Phase 0 real-recording regression tests
+# Run 48 tests total (46 portable + 2 local Phase 0 recording tests that auto-skip on clean clones)
 npm test
 
 # Re-run experiment analyzer & 3-arm uncached replay ablation
@@ -180,7 +180,7 @@ npm run analyze:experiment -- --replay-ablation data/recordings/<your-session>.j
 npm run build:win
 ```
 
-In packaged builds, `AuraVoice.exe` loads `.env` from either the folder beside `AuraVoice.exe` or `%APPDATA%\AuraVoice\.env`, stores runtime JSON logs under `%APPDATA%\AuraVoice\data`, and unpacks native `@smartspectra/node-sdk-win32-x64` / `koffi` binaries outside `app.asar`.
+In packaged builds, `src/main/packagedEnv.js` loads `.env` from either the folder beside `AuraVoice.exe` or `%APPDATA%\AuraVoice\.env` and resolves unpacked native `@smartspectra/node-sdk-win32-x64` / `koffi` binaries outside `app.asar`, while runtime JSON logs are stored under `%APPDATA%\AuraVoice\data`.
 
 ---
 
