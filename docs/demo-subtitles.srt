@@ -1,0 +1,99 @@
+1
+00:00:00,500 --> 00:00:04,500
+Meet AuraVoice: a hands-free AAC aid
+powered by one local SmartSpectra SDK.
+
+2
+00:00:04,700 --> 00:00:09,500
+The camera starts completely OFF with
+enableTelemetry: false; zero video saved.
+
+3
+00:00:09,700 --> 00:00:14,800
+Everyday communication aid only — not
+medical, diagnostic, or an alarm device.
+
+4
+00:00:15,200 --> 00:00:20,500
+Both hands stay completely off the mouse
+and keyboard while scanning the 3x3 board.
+
+5
+00:00:20,700 --> 00:00:26,000
+6-pt EAR from 478 landmarks filters brief
+blinks and tracks deliberate eye holds.
+
+6
+00:00:26,200 --> 00:00:32,000
+Hold eyes closed 0.70s until the arc fills
+and the soft ready tick confirms lock.
+
+7
+00:00:32,200 --> 00:00:37,800
+Reopen to speak locally with Windows TTS
+and show the full phrase to the listener.
+
+8
+00:00:38,200 --> 00:00:43,500
+Optional tone cues read the 1s window
+before eye closure to prevent distortion.
+
+9
+00:00:43,700 --> 00:00:48,000
+Smile maps to Warm; a one-click override
+locks Calm for limited facial movement.
+
+10
+00:00:48,200 --> 00:00:54,800
+Hold eyes closed 3.0s to pause safely,
+then hold 3.0s again to resume scanning.
+
+11
+00:00:55,200 --> 00:01:01,500
+Toggle Bio-HUD to see live EAR, breathing
+wave, and all 5 SmartSpectra READY gates.
+
+12
+00:01:01,700 --> 00:01:07,500
+Unready or stale signals are excluded —
+values are never fabricated or guessed.
+
+13
+00:01:07,700 --> 00:01:13,500
+Comfort Pace slows scan (1.2s-3.0s) and
+hold (<=0.85s) from live pacing proxies.
+
+14
+00:01:13,700 --> 00:01:17,800
+Click Fixed Pace anytime to lock manual
+scanning speed and hold timing instantly.
+
+15
+00:01:18,200 --> 00:01:24,500
+F8 Spelling Board scans row-then-column
+with 1,733 offline English word hints.
+
+16
+00:01:24,700 --> 00:01:30,500
+2-level Bright Fill Light helps dim rooms;
+Enter works as a 0-lux single switch.
+
+17
+00:01:30,700 --> 00:01:34,800
+WCAG AAA High Contrast, local voices,
+and a caregiver-editable custom board.
+
+18
+00:01:35,200 --> 00:01:41,000
+N=1 200-trial ABBA benchmark: errors
+17% -> 15%, undos 3 -> 0 (avg +0.83s).
+
+19
+00:01:41,200 --> 00:01:46,000
+Full Vitals replay ablation: +43ms avg,
++371ms peak scan; 82.6% vitals active.
+
+20
+00:01:46,200 --> 00:01:49,500
+Erase all logs with one click. MIT open
+source — run npm run start:mock anytime.
