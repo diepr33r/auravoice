@@ -175,7 +175,7 @@ export class BioHudRenderer {
     }
 
     const brStatus = sig.readiness?.breathing?.status || 'FACE_ONLY_MODE';
-    if (brStatus === 'READY' && typeof sig.breathingTraceValue === 'number') {
+    if (brStatus === 'READY' && Number.isFinite(sig.breathingTraceValue)) {
       this.breathBuffer.push(sig.breathingTraceValue);
       if (this.breathBuffer.length > this.maxBreathPoints) this.breathBuffer.shift();
     } else if (brStatus !== 'READY') {

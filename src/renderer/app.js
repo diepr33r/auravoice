@@ -54,6 +54,7 @@ const state = {
   fillLightLevel: 'off', // 'off' | 'soft' | 'bright'
   autoFillTriggeredForDarkStreak: false,
   tooDarkSinceMs: null,
+  noFaceSinceMs: null,
   lowLightDismissed: false,
   lastValidationCode: 'Waiting',
   effectiveScanMs: 1600,
@@ -1445,6 +1446,7 @@ function enterWorkspace(mode) {
   state.calibrating = false;
   resetArmBlinkConsentUi();
   state.tooDarkSinceMs = null;
+  state.noFaceSinceMs = null;
   state.autoFillTriggeredForDarkStreak = false;
   state.lowLightDismissed = false;
   state.lastValidationCode = 'Waiting';
@@ -1759,6 +1761,7 @@ window.auraVoice.onSessionStatus((status) => {
     state.lastValidationCode = v.ok ? 'kOk' : v.codeName || 'Waiting';
     el.validationText.textContent = v.ok ? 'kOk · Ready' : `${v.codeName}${v.hint ? ` — ${v.hint}` : ''}`;
     if (v.codeName === 'kTooDark' && !v.ok) {
+      state.noFaceSinceMs = null;
       const now = Date.now();
       if (!state.tooDarkSinceMs) state.tooDarkSinceMs = now;
       const darkDurationMs = now - state.tooDarkSinceMs;
@@ -1785,8 +1788,19 @@ window.auraVoice.onSessionStatus((status) => {
         }
         el.lowLightBanner.classList.remove('hidden');
       }
+    } else if (v.codeName === 'kNoFaceFound' && !v.ok) {
+      const now = Date.now();
+      if (!state.noFaceSinceMs) state.noFaceSinceMs = now;
+      if (now - state.noFaceSinceMs >= 3500 && !state.lowLightDismissed) {
+        if (el.lowLightBannerText) {
+          el.lowLightBannerText.textContent =
+            'No face detected — if the room is dim, enable Bright Fill Light, center your face, or press Enter (Single-Switch).';
+        }
+        el.lowLightBanner.classList.remove('hidden');
+      }
     } else {
       state.tooDarkSinceMs = null;
+      state.noFaceSinceMs = null;
       if (v.ok) {
         state.autoFillTriggeredForDarkStreak = false;
         el.lowLightBanner.classList.add('hidden');

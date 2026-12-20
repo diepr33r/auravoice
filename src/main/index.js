@@ -529,7 +529,12 @@ function wireSignalSource(source, mode, metricsMode = 'face', { armedConsent = f
         landmarksCount: frame.landmarksCount,
         landmarksStable: frame.landmarksStable,
         sdkBlinking: frame.sdkBlinking,
-        breathingTraceValue: readiness.breathing.ready ? frame.breathingTrace?.value ?? null : null,
+        breathingTraceValue:
+          readiness.breathing.traceReady &&
+          frame.breathingTrace?.stable &&
+          Number.isFinite(frame.breathingTrace.value)
+            ? frame.breathingTrace.value
+            : null,
         readiness,
         blinkStats: statsSnap,
         comfortPace: latestComfortOutput,
