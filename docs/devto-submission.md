@@ -25,9 +25,9 @@ People living with severe motor impairments, vocal fatigue, or temporary speech 
 
 ## Demo
 
-{% youtube INSERT_YOUTUBE_VIDEO_ID %}
+{% youtube 1Rwo2D_Xevo %}
 
-Fallback video link: [Watch the 110-second live webcam demo](INSERT_VIDEO_URL)
+Fallback video link: [Watch the 2-minute live webcam demo (01:58)](https://youtu.be/1Rwo2D_Xevo)
 
 ### Key Interface Views (`1280×800`)
 

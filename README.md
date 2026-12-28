@@ -7,6 +7,14 @@
 
 ---
 
+## Demo Video
+
+[![Watch the AuraVoice 2-Minute Live Webcam Demo](docs/cover-image.png)](https://youtu.be/1Rwo2D_Xevo)
+
+*Watch the 2-minute live webcam demo (`01:58`, 1080p with English captions): https://youtu.be/1Rwo2D_Xevo*
+
+---
+
 ## Why AuraVoice?
 
 Most webcam-based demos treat sensing as a passive dashboard (displaying BPM numbers next to a video feed). **AuraVoice closes the loop for hands-free AAC (Augmentative and Alternative Communication):**
