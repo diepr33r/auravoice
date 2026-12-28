@@ -3,7 +3,7 @@ title: "AuraVoice: Hands-Free Communication with Closed-Loop Comfort Pace"
 published: false
 description: "A local-only desktop AAC aid powered by one Presage SmartSpectra SDK pipeline that adapts scanning pace in real time from blink timing, breathing steadiness, and vitals."
 tags: devchallenge, presagechallenge, accessibility, electron
-cover_image: https://raw.githubusercontent.com/<your-username>/auravoice/master/docs/cover-image.png
+cover_image: https://raw.githubusercontent.com/diepr33r/auravoice/master/docs/cover-image.png
 ---
 
 > **Everyday hands-free communication aid · Not a medical or diagnostic device · Not an emergency alarm.**
@@ -31,27 +31,27 @@ Fallback video link: [Watch the 110-second live webcam demo](INSERT_VIDEO_URL)
 
 ### Key Interface Views (`1280×800`)
 
-![F1 Camera Consent & Data Handling](https://raw.githubusercontent.com/<your-username>/auravoice/master/docs/screenshots/01-consent.png)
+![F1 Camera Consent & Data Handling](https://raw.githubusercontent.com/diepr33r/auravoice/master/docs/screenshots/01-consent.png)
 *F1 Consent Gate: Camera starts completely OFF at launch, disclosing RAM-only processing, `enableTelemetry: false`, Relaxed vs. Full Vitals modes, optional 2-step Caregiver Arm, and the 3-part non-medical/non-emergency notice.*
 
-![Live Bio-HUD & Closed-Loop Comfort Pace](https://raw.githubusercontent.com/<your-username>/auravoice/master/docs/screenshots/03-biohud-comfort-pace.png)
+![Live Bio-HUD & Closed-Loop Comfort Pace](https://raw.githubusercontent.com/diepr33r/auravoice/master/docs/screenshots/03-biohud-comfort-pace.png)
 *Explainable Live Bio-HUD: 5 per-signal readiness badges (`READY` / `WARMING UP` / `STALE` / `FACE-ONLY` / `NO FACE`), live EAR + upper-chest breathing trace, plain-English pacing explanation (`1.2 s – 3.0 s` scan, `<= 0.85 s` hold), and 1-click Fixed Pace override.*
 
-![1,733-Word Offline Row-Column Spelling Board](https://raw.githubusercontent.com/<your-username>/auravoice/master/docs/screenshots/04-spelling-board.png)
+![1,733-Word Offline Row-Column Spelling Board](https://raw.githubusercontent.com/diepr33r/auravoice/master/docs/screenshots/04-spelling-board.png)
 *F8 Offline Row-Column Spelling Board: Hands-free prefix autocomplete (`Wa|` → `water`, `wait`, `warm`, `wash`, `walk`) backed by a local 1,733-word dictionary with zero network calls.*
 
 ---
 
 ## Code
 
-{% github <your-username>/auravoice %}
+{% github diepr33r/auravoice %}
 
 ### Judge Quick Start (Zero Hardware or API Key Required)
 
 Judges can verify the full scanning loop, Comfort Pace adaptation, 1,733-word Spelling Board, Bio-HUD, and test suite in **Mock Mode** without a webcam or Presage API key:
 
 ```powershell
-git clone https://github.com/<your-username>/auravoice.git
+git clone https://github.com/diepr33r/auravoice.git
 cd auravoice
 npm install
 npm run start:mock
@@ -124,7 +124,7 @@ Building and benchmarking AuraVoice on Windows 11 surfaced four practical SDK fi
 
 ## Validation and Honest Limitations
 
-![AuraVoice ABBA / BAAB Benchmark Chart](https://raw.githubusercontent.com/<your-username>/auravoice/master/docs/charts/ab-results.svg)
+![AuraVoice ABBA / BAAB Benchmark Chart](https://raw.githubusercontent.com/diepr33r/auravoice/master/docs/charts/ab-results.svg)
 
 ### 1. Phase 0 SDK Gate Verification (`4 / 4` Passed on Real Recordings)
 

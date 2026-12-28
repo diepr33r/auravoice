@@ -147,7 +147,7 @@ Replaying `20261212-133029_long-blink-20.jsonl` (**2,395 numeric frames · 72.9 
 ## Quick Start for Judges (No Webcam or API Key Needed!)
 
 ```bash
-git clone https://github.com/<your-username>/auravoice.git
+git clone https://github.com/diepr33r/auravoice.git
 cd auravoice
 npm install
 npm run start:mock
